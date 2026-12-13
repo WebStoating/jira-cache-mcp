@@ -5,7 +5,12 @@ import { ExitCode } from "@stricli/core";
 import type { JiraClientFactory, SearchOptions, Ticket } from "../jira.ts";
 import { saveProfiles } from "../profiles.ts";
 import { runCli, tempDir } from "../test-support.ts";
-import { formatTicketDetails, formatTicketHeader, MAX_DESCRIPTION_LENGTH } from "./sync.ts";
+import {
+  formatRelatedTicket,
+  formatTicketDetails,
+  formatTicketHeader,
+  MAX_DESCRIPTION_LENGTH,
+} from "./sync.ts";
 import { DEFAULT_SYNC_JQL, DEFAULT_SYNC_LIMIT, type Profile } from "../validation.ts";
 
 const work: Profile = {
@@ -43,6 +48,11 @@ describe("sync", () => {
       summary: "Fix login",
       description: "Users are sent to a blank page.\nHappens on Safari only.",
       labels: ["auth", "web"],
+      related: [
+        { key: "PROJ-7", type: "Blocks", direction: "outbound", relation: "blocks" },
+        { key: "PROJ-3", type: "Blocks", direction: "inbound", relation: "is blocked by" },
+        { key: "OPS-12", type: "Relates", direction: "outbound", relation: "relates to" },
+      ],
     },
     {
       key: "PROJ-2",
@@ -51,6 +61,7 @@ describe("sync", () => {
       summary: "Add search",
       description: "",
       labels: [],
+      related: [],
     },
   ];
 
@@ -75,7 +86,7 @@ describe("sync", () => {
     ]);
   });
 
-  test("shows ID, type, status and summary, then description and labels", async () => {
+  test("shows ID, type, status and summary, then description, labels and related tickets", async () => {
     const result = await sync([]);
     const output = result.output.join("\n");
 
@@ -83,11 +94,22 @@ describe("sync", () => {
     assert.ok(result.output.includes("PROJ-1 · Bug · In Progress · Fix login"));
     assert.ok(
       result.output.includes(
-        "Description:\nUsers are sent to a blank page.\nHappens on Safari only.\n\nLabels: auth, web",
+        [
+          "Description:\nUsers are sent to a blank page.\nHappens on Safari only.",
+          "Labels: auth, web",
+          [
+            "Related tickets:",
+            "- PROJ-7 · Blocks · outbound (blocks)",
+            "- PROJ-3 · Blocks · inbound (is blocked by)",
+            "- OPS-12 · Relates · outbound (relates to)",
+          ].join("\n"),
+        ].join("\n\n"),
       ),
     );
     assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
-    assert.ok(result.output.includes("Description:\n(none)\n\nLabels: (none)"));
+    assert.ok(
+      result.output.includes("Description:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)"),
+    );
   });
 
   test("uses the profile, JQL and limit given as flags", async () => {
@@ -166,7 +188,15 @@ describe("ticket formatting", () => {
     summary: "Title",
     description: "x".repeat(MAX_DESCRIPTION_LENGTH + 10),
     labels: [],
+    related: [],
   };
+
+  test("formats a related ticket without a relation phrase", () => {
+    assert.equal(
+      formatRelatedTicket({ key: "B-2", type: "", direction: "inbound", relation: "" }),
+      "- B-2 · - · inbound",
+    );
+  });
 
   test("shows '-' for a missing type or status", () => {
     assert.equal(formatTicketHeader(ticket), "A-1 · - · - · Title");

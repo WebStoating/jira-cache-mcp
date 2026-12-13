@@ -25,6 +25,25 @@ export interface Ticket {
   /** Plain-text description, converted from Atlassian Document Format. */
   readonly description: string;
   readonly labels: readonly string[];
+  /** Linked tickets (Jira issue links), in the order Jira returns them. */
+  readonly related: readonly RelatedTicket[];
+}
+
+export type LinkDirection = "inbound" | "outbound";
+
+export interface RelatedTicket {
+  /** Linked ticket ID, such as `PROJ-7`. */
+  readonly key: string;
+  /** Link type name, such as `Blocks` or `Relates`. */
+  readonly type: string;
+  /**
+   * `outbound` when this ticket is the link's source (this ticket "blocks"
+   * the other one); `inbound` when the other ticket points at this one
+   * (this ticket "is blocked by" it).
+   */
+  readonly direction: LinkDirection;
+  /** The relation as Jira words it from this ticket's side, such as `blocks` or `is blocked by`. */
+  readonly relation: string;
 }
 
 export interface SearchOptions {
@@ -40,7 +59,14 @@ export interface JiraClient {
 export type JiraClientFactory = (profile: Profile) => JiraClient;
 
 /** Jira fields `searchIssues` requests; `toTicket` reads only these. */
-export const TICKET_FIELDS = ["summary", "issuetype", "status", "description", "labels"];
+export const TICKET_FIELDS = [
+  "summary",
+  "issuetype",
+  "status",
+  "description",
+  "labels",
+  "issuelinks",
+];
 
 function nameOf(value: unknown): string {
   if (typeof value === "object" && value !== null && "name" in value) {
@@ -48,6 +74,34 @@ function nameOf(value: unknown): string {
     if (typeof name === "string") return name;
   }
   return "";
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** Reads one entry of Jira's `issuelinks` field; skips entries without a linked ticket key. */
+export function toRelatedTicket(link: unknown): RelatedTicket | undefined {
+  const entry = record(link);
+  const type = record(entry?.type);
+  const outward = record(entry?.outwardIssue);
+  const inward = record(entry?.inwardIssue);
+  const other = outward ?? inward;
+  const key = str(other?.key);
+  if (!key) return undefined;
+  const direction: LinkDirection = outward ? "outbound" : "inbound";
+  return {
+    key,
+    type: str(type?.name),
+    direction,
+    relation: str(direction === "outbound" ? type?.outward : type?.inward),
+  };
 }
 
 /** Builds a `Ticket` from a raw Jira issue. */
@@ -67,6 +121,9 @@ export function toTicket(issue: {
     summary: typeof fields.summary === "string" ? fields.summary : "",
     description: adfToText(fields.description),
     labels,
+    related: Array.isArray(fields.issuelinks)
+      ? fields.issuelinks.flatMap((link) => toRelatedTicket(link) ?? [])
+      : [],
   };
 }
 

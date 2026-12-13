@@ -23,6 +23,18 @@ describe("toTicket", () => {
           content: [{ type: "paragraph", content: [{ type: "text", text: "Steps to reproduce" }] }],
         },
         labels: ["auth", "web"],
+        issuelinks: [
+          {
+            id: "10",
+            type: { id: "1", name: "Blocks", inward: "is blocked by", outward: "blocks" },
+            outwardIssue: { id: "7", key: "PROJ-7", fields: { summary: "Other" } },
+          },
+          {
+            id: "11",
+            type: { id: "1", name: "Blocks", inward: "is blocked by", outward: "blocks" },
+            inwardIssue: { id: "3", key: "PROJ-3" },
+          },
+        ],
       },
     });
 
@@ -33,7 +45,23 @@ describe("toTicket", () => {
       summary: "Fix login",
       description: "Steps to reproduce",
       labels: ["auth", "web"],
+      related: [
+        { key: "PROJ-7", type: "Blocks", direction: "outbound", relation: "blocks" },
+        { key: "PROJ-3", type: "Blocks", direction: "inbound", relation: "is blocked by" },
+      ],
     });
+  });
+
+  test("skips malformed issue links", () => {
+    const ticket = toTicket({
+      key: "A-1",
+      fields: {
+        issuelinks: [null, "x", { type: { name: "Blocks" } }, { inwardIssue: { key: "B-2" } }],
+      },
+    });
+    assert.deepEqual(ticket.related, [
+      { key: "B-2", type: "", direction: "inbound", relation: "" },
+    ]);
   });
 
   test("uses empty values for missing fields", () => {
@@ -44,6 +72,7 @@ describe("toTicket", () => {
       summary: "",
       description: "",
       labels: [],
+      related: [],
     });
   });
 });
@@ -92,6 +121,7 @@ describe("createJiraClient", () => {
         summary: "Title PROJ-1",
         description: "",
         labels: [],
+        related: [],
       },
     ]);
     const [request] = requests;

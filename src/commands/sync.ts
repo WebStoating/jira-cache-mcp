@@ -1,6 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import type { AppContext } from "../context.ts";
-import { describeJiraError, type Ticket } from "../jira.ts";
+import { describeJiraError, type RelatedTicket, type Ticket } from "../jira.ts";
 import { loadProfiles } from "../profiles.ts";
 import {
   DEFAULT_PROFILE_NAME,
@@ -30,7 +30,13 @@ export function formatTicketHeader(ticket: Ticket): string {
   return [ticket.key, ticket.type || "-", ticket.status || "-", ticket.summary].join(" · ");
 }
 
-/** Details below the header: description and labels. */
+/** One related ticket: ID · link type · direction (relation from this ticket's side). */
+export function formatRelatedTicket(related: RelatedTicket): string {
+  const relation = related.relation ? ` (${related.relation})` : "";
+  return `- ${related.key} · ${related.type || "-"} · ${related.direction}${relation}`;
+}
+
+/** Details below the header: description, labels and related tickets. */
 export function formatTicketDetails(ticket: Ticket): string {
   const description = ticket.description
     ? truncate(ticket.description, MAX_DESCRIPTION_LENGTH)
@@ -38,6 +44,9 @@ export function formatTicketDetails(ticket: Ticket): string {
   return [
     `Description:\n${description}`,
     `Labels: ${ticket.labels.length > 0 ? ticket.labels.join(", ") : "(none)"}`,
+    ticket.related.length > 0
+      ? `Related tickets:\n${ticket.related.map(formatRelatedTicket).join("\n")}`
+      : "Related tickets: (none)",
   ].join("\n\n");
 }
 
@@ -114,6 +123,6 @@ export const syncCommand = buildCommand({
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its description and labels.",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound).",
   },
 });
