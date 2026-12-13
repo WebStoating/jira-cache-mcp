@@ -31,7 +31,7 @@ The entry point is `src/index.ts`.
 
 | Command              | What it does                                                     |
 | -------------------- | ---------------------------------------------------------------- |
-| `pnpm dev`           | Run the CLI from source (`node src/index.ts`). `pnpm start` too. |
+| `pnpm cli`           | Run the CLI from source (`node src/index.ts`). `pnpm start` too. |
 | `pnpm test`          | Run all `src/**/*.test.ts` tests                                 |
 | `pnpm run lint`      | Check formatting (`oxfmt --check`), lint (`oxlint`), type check  |
 | `pnpm run format`    | Format all files in place with oxfmt                             |

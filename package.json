@@ -12,7 +12,7 @@
   ],
   "type": "module",
   "scripts": {
-    "dev": "node src/index.ts",
+    "cli": "node src/index.ts",
     "start": "node src/index.ts",
     "build": "tsc -p tsconfig.build.json",
     "test": "node --test \"src/**/*.test.ts\"",
