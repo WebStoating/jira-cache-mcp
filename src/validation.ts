@@ -27,12 +27,50 @@ export const ProfileNameSchema = z
     "Profile name may contain only letters, digits, '-' and '_', and must start with a letter or digit",
   );
 
+const SITE_URL_MESSAGE = "Enter your Jira site URL, for example yourcompany.atlassian.net";
+
+/**
+ * Jira site URL. Accepts a bare host (`yourcompany.atlassian.net`) or a full
+ * URL and normalizes it to `https://host` (no trailing slash). For Jira Cloud
+ * (`*.atlassian.net`) any path is dropped, so a pasted board or issue link
+ * works; for self-hosted Jira the path (context path such as `/jira`) is kept.
+ */
+export const SiteUrlSchema = z
+  .string()
+  .trim()
+  .min(1, "Jira site URL is required")
+  .transform((value, ctx) => {
+    const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value}`;
+    let url: URL;
+    try {
+      url = new URL(withScheme);
+    } catch {
+      ctx.addIssue({ code: "custom", message: SITE_URL_MESSAGE });
+      return z.NEVER;
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      ctx.addIssue({ code: "custom", message: "Jira site URL must use https:// or http://" });
+      return z.NEVER;
+    }
+    if (url.username || url.password) {
+      ctx.addIssue({ code: "custom", message: "Don't put credentials in the Jira site URL" });
+      return z.NEVER;
+    }
+    if (!url.hostname.includes(".") && url.hostname !== "localhost") {
+      ctx.addIssue({ code: "custom", message: SITE_URL_MESSAGE });
+      return z.NEVER;
+    }
+    if (url.hostname.endsWith(".atlassian.net")) return url.origin;
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  });
+
 export const EmailSchema = z.string().trim().pipe(z.email("Enter a valid email address"));
 
 export const ApiTokenSchema = z.string().trim().min(1, "API token is required");
 
 export const ProfileSchema = z.object({
   name: ProfileNameSchema,
+  url: SiteUrlSchema,
   email: EmailSchema,
   token: ApiTokenSchema,
 });

@@ -22,25 +22,32 @@ describe("configure", () => {
   const configure = (...answers: Answer[]) => runCli(["configure"], { answers, profilesPath });
 
   test("creates the profiles file with the default profile", async () => {
-    const result = await configure("", "me@example.com", "secret-token");
+    const result = await configure("", "acme.atlassian.net", "me@example.com", "secret-token");
 
     assert.equal(result.exitCode, ExitCode.Success);
-    assert.deepEqual(result.messages, ["Profile name", "Jira email", "API token"]);
+    assert.deepEqual(result.messages, ["Profile name", "Jira site URL", "Jira email", "API token"]);
     assert.ok(result.output.some((line) => line.includes(API_TOKEN_URL)));
     assert.deepEqual(parse(readFileSync(profilesPath, "utf8")), {
-      profiles: [{ name: "default", email: "me@example.com", token: "secret-token" }],
+      profiles: [
+        {
+          name: "default",
+          url: "https://acme.atlassian.net",
+          email: "me@example.com",
+          token: "secret-token",
+        },
+      ],
     });
   });
 
   test("restricts file permissions because the file holds API tokens", async () => {
-    await configure("", "me@example.com", "secret-token");
+    await configure("", "acme.atlassian.net", "me@example.com", "secret-token");
     assert.equal(statSync(profilesPath).mode & 0o777, 0o600);
     assert.equal(statSync(join(dir, ".jira-cache-mcp")).mode & 0o777, 0o700);
   });
 
   test("adds a named profile next to existing ones", async () => {
-    await configure("", "me@example.com", "token-1");
-    await configure("work", "me@work.com", "token-2");
+    await configure("", "acme.atlassian.net", "me@example.com", "token-1");
+    await configure("work", "acme.atlassian.net", "me@work.com", "token-2");
 
     const file = await loadProfiles(profilesPath);
     assert.deepEqual(
@@ -50,43 +57,63 @@ describe("configure", () => {
   });
 
   test("updates an existing profile after confirmation", async () => {
-    await configure("work", "old@work.com", "old-token");
-    const result = await configure("work", true, "new@work.com", "new-token");
+    await configure("work", "acme.atlassian.net", "old@work.com", "old-token");
+    const result = await configure("work", true, "acme.atlassian.net", "new@work.com", "new-token");
 
     assert.equal(result.exitCode, ExitCode.Success);
     assert.deepEqual((await loadProfiles(profilesPath)).profiles, [
-      { name: "work", email: "new@work.com", token: "new-token" },
+      {
+        name: "work",
+        url: "https://acme.atlassian.net",
+        email: "new@work.com",
+        token: "new-token",
+      },
     ]);
   });
 
   test("keeps the current token when the token prompt is left empty", async () => {
-    await configure("work", "old@work.com", "old-token");
-    await configure("work", true, "new@work.com", "");
+    await configure("work", "acme.atlassian.net", "old@work.com", "old-token");
+    await configure("work", true, "acme.atlassian.net", "new@work.com", "");
 
     assert.deepEqual((await loadProfiles(profilesPath)).profiles, [
-      { name: "work", email: "new@work.com", token: "old-token" },
+      {
+        name: "work",
+        url: "https://acme.atlassian.net",
+        email: "new@work.com",
+        token: "old-token",
+      },
     ]);
   });
 
   test("does not change an existing profile when the update is declined", async () => {
-    await configure("work", "old@work.com", "old-token");
+    await configure("work", "acme.atlassian.net", "old@work.com", "old-token");
     const result = await configure("work", false);
 
     assert.equal(result.exitCode, CANCELLED_EXIT_CODE);
     assert.deepEqual((await loadProfiles(profilesPath)).profiles, [
-      { name: "work", email: "old@work.com", token: "old-token" },
+      {
+        name: "work",
+        url: "https://acme.atlassian.net",
+        email: "old@work.com",
+        token: "old-token",
+      },
     ]);
   });
 
   test("saves nothing when cancelled", async () => {
-    const result = await configure("", "me@example.com", CANCEL);
+    const result = await configure("", "acme.atlassian.net", "me@example.com", CANCEL);
 
     assert.equal(result.exitCode, CANCELLED_EXIT_CODE);
     assert.throws(() => statSync(profilesPath), { code: "ENOENT" });
   });
 
   test("rejects invalid input in the prompts", async () => {
-    for (const answers of [["bad name!"], ["", "not-an-email"], ["", "me@example.com", ""]]) {
+    for (const answers of [
+      ["bad name!"],
+      ["", "not a url"],
+      ["", "acme.atlassian.net", "not-an-email"],
+      ["", "acme.atlassian.net", "me@example.com", ""],
+    ]) {
       const result = await configure(...answers);
       assert.notEqual(result.exitCode, ExitCode.Success, answers.join(", "));
       assert.match(result.stderr, /failed validation/);
@@ -98,7 +125,7 @@ describe("configure", () => {
     await saveProfiles(profilesPath, { profiles: [] });
     writeFileSync(profilesPath, "profiles:\n  - name: x\n");
 
-    const result = await configure("", "me@example.com", "secret-token");
+    const result = await configure("", "acme.atlassian.net", "me@example.com", "secret-token");
 
     assert.notEqual(result.exitCode, ExitCode.Success);
     assert.match(result.stderr, /Invalid profiles file/);

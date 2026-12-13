@@ -7,6 +7,7 @@ import {
   EmailSchema,
   ProfileNameSchema,
   promptValidator,
+  SiteUrlSchema,
 } from "../validation.ts";
 
 export const API_TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -50,6 +51,17 @@ async function configure(this: AppContext): Promise<void> {
       if (!update) throw new Cancelled();
     }
 
+    const url = SiteUrlSchema.parse(
+      answer(
+        await prompts.text({
+          message: "Jira site URL",
+          placeholder: "yourcompany.atlassian.net",
+          initialValue: existing?.url,
+          validate: promptValidator(SiteUrlSchema),
+        }),
+      ),
+    );
+
     const email = EmailSchema.parse(
       answer(
         await prompts.text({
@@ -71,7 +83,7 @@ async function configure(this: AppContext): Promise<void> {
     );
     const token = existing && !tokenInput ? existing.token : ApiTokenSchema.parse(tokenInput);
 
-    await saveProfiles(profilesPath, upsertProfile(file, { name, email, token }));
+    await saveProfiles(profilesPath, upsertProfile(file, { name, url, email, token }));
     prompts.outro(`Saved profile "${name}" to ${profilesPath}`);
   } catch (error) {
     if (error instanceof Cancelled) {
@@ -88,6 +100,6 @@ export const configureCommand = buildCommand({
   parameters: {},
   docs: {
     brief: "Set up a Jira connection profile",
-    fullDescription: `Asks for a profile name, your Jira email and an API token, and saves them to ~/.jira-cache-mcp/profiles.yaml.\nGenerate an API token at ${API_TOKEN_URL}`,
+    fullDescription: `Asks for a profile name, your Jira site URL, your Jira email and an API token, and saves them to ~/.jira-cache-mcp/profiles.yaml.\nGenerate an API token at ${API_TOKEN_URL}`,
   },
 });

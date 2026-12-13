@@ -40,6 +40,7 @@ Jira connection profiles live in `~/.jira-cache-mcp/profiles.yaml`, written by `
 ```yaml
 profiles:
   - name: default # letters, digits, '-', '_'; unique
+    url: https://yourcompany.atlassian.net # Jira site URL (normalized by SiteUrlSchema)
     email: me@example.com # Jira email for basic auth
     token: <api-token> # from https://id.atlassian.com/manage-profile/security/api-tokens
 ```

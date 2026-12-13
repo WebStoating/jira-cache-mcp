@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { EmailSchema, parseIssueKey, ProfileNameSchema, promptValidator } from "./validation.ts";
+import {
+  EmailSchema,
+  parseIssueKey,
+  ProfileNameSchema,
+  promptValidator,
+  SiteUrlSchema,
+} from "./validation.ts";
 
 test("accepts valid Jira issue keys", () => {
   assert.equal(parseIssueKey("PROJ-123"), "PROJ-123");
@@ -41,6 +47,37 @@ describe("profile schemas", () => {
   test("emails are trimmed and validated", () => {
     assert.equal(EmailSchema.parse(" me@example.com "), "me@example.com");
     assert.equal(EmailSchema.safeParse("me@").success, false);
+  });
+
+  test("site URLs are normalized", () => {
+    for (const [input, expected] of [
+      ["acme.atlassian.net", "https://acme.atlassian.net"],
+      [" https://acme.atlassian.net/ ", "https://acme.atlassian.net"],
+      ["HTTPS://ACME.atlassian.net", "https://acme.atlassian.net"],
+      [
+        "https://acme.atlassian.net/jira/software/projects/ABC/boards/1",
+        "https://acme.atlassian.net",
+      ],
+      ["https://acme.atlassian.net/browse/ABC-1?focus=1#x", "https://acme.atlassian.net"],
+      ["jira.example.com", "https://jira.example.com"],
+      ["https://jira.example.com/jira/", "https://jira.example.com/jira"],
+      ["http://jira.internal:8080", "http://jira.internal:8080"],
+      ["http://localhost:8080", "http://localhost:8080"],
+    ]) {
+      assert.equal(SiteUrlSchema.parse(input), expected, input);
+    }
+  });
+
+  test("invalid site URLs are rejected", () => {
+    for (const bad of [
+      "",
+      "acme",
+      "not a url",
+      "ftp://acme.atlassian.net",
+      "https://me:pw@acme.atlassian.net",
+    ]) {
+      assert.equal(SiteUrlSchema.safeParse(bad).success, false, bad);
+    }
   });
 
   test("promptValidator returns the first error message or undefined", () => {

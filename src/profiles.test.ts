@@ -11,8 +11,18 @@ import {
 } from "./profiles.ts";
 import { tempDir } from "./test-support.ts";
 
-const alice = { name: "default", email: "alice@example.com", token: "t1" };
-const bob = { name: "work", email: "bob@example.com", token: "t2" };
+const alice = {
+  name: "default",
+  url: "https://acme.atlassian.net",
+  email: "alice@example.com",
+  token: "t1",
+};
+const bob = {
+  name: "work",
+  url: "https://jira.example.com/jira",
+  email: "bob@example.com",
+  token: "t2",
+};
 
 describe("profiles", () => {
   let dir: string;
@@ -46,10 +56,18 @@ describe("profiles", () => {
     ["malformed YAML", "profiles: [unclosed"],
     ["a missing profiles list", "other: 1\n"],
     ["a profile missing fields", "profiles:\n  - name: default\n"],
-    ["an invalid email", "profiles:\n  - {name: a, email: nope, token: t}\n"],
+    ["a missing site URL", "profiles:\n  - {name: a, email: a@b.co, token: t}\n"],
+    [
+      "an invalid site URL",
+      "profiles:\n  - {name: a, url: 'ftp://x.com', email: a@b.co, token: t}\n",
+    ],
+    [
+      "an invalid email",
+      "profiles:\n  - {name: a, url: acme.atlassian.net, email: nope, token: t}\n",
+    ],
     [
       "duplicate profile names",
-      "profiles:\n  - {name: a, email: a@b.co, token: t}\n  - {name: a, email: c@d.co, token: u}\n",
+      "profiles:\n  - {name: a, url: acme.atlassian.net, email: a@b.co, token: t}\n  - {name: a, url: acme.atlassian.net, email: c@d.co, token: u}\n",
     ],
   ] as const) {
     test(`rejects a file with ${label}`, async () => {
