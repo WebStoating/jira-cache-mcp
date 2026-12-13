@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ExitCode, run } from "@stricli/core";
 import { app } from "./app.ts";
 import type { AppContext, Prompts } from "./context.ts";
+import type { JiraClientFactory } from "./jira.ts";
 
 /** Answer that makes a fake prompt behave as if the user pressed Ctrl+C. */
 export const CANCEL = Symbol("cancel");
@@ -57,6 +58,15 @@ export function fakePrompts(answers: Answer[]) {
       warning: record,
       error: record,
     },
+    spinner: () => ({
+      start: (message?: string) => record(`spinner: ${message}`),
+      stop: (message?: string) => record(`spinner stop: ${message}`),
+      error: (message?: string) => record(`spinner error: ${message}`),
+      cancel: (message?: string) => record(`spinner cancel: ${message}`),
+      message: () => {},
+      clear: () => {},
+      isCancelled: false,
+    }),
     text: async (opts: PromptOptions) => next(opts),
     password: async (opts: PromptOptions) => next(opts),
     confirm: async (opts: PromptOptions) => next(opts),
@@ -75,7 +85,7 @@ export function tempDir(): { dir: string; cleanup: () => void } {
 /** Runs the CLI app in-process with fake streams, prompts and profiles path. */
 export async function runCli(
   argv: string[],
-  options: { answers?: Answer[]; profilesPath?: string } = {},
+  options: { answers?: Answer[]; profilesPath?: string; createJiraClient?: JiraClientFactory } = {},
 ) {
   let stdout = "";
   let stderr = "";
@@ -88,6 +98,11 @@ export async function runCli(
     },
     prompts: fake.prompts,
     profilesPath: options.profilesPath ?? "/nonexistent/profiles.yaml",
+    createJiraClient:
+      options.createJiraClient ??
+      (() => {
+        throw new Error("Tests must pass createJiraClient to talk to Jira");
+      }),
   };
   await run(app, argv, { ...context, forCommand: () => context });
   return {

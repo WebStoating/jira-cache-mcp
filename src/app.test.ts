@@ -20,14 +20,8 @@ describe("app", () => {
   });
 
   test("fails on an unknown flag", async () => {
-    const result = await cli("sync", "--bogus");
+    const result = await cli("query", "A-1", "--bogus");
     assert.equal(result.exitCode, ExitCode.InvalidArgument);
-  });
-
-  test("sync prints a test message", async () => {
-    const result = await cli("sync");
-    assert.equal(result.exitCode, ExitCode.Success);
-    assert.match(result.stdout, /^sync:/);
   });
 
   describe("query", () => {

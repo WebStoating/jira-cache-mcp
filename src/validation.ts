@@ -17,6 +17,12 @@ export function parseIssueKey(input: string): string {
 
 export const DEFAULT_PROFILE_NAME = "default";
 
+/** Default JQL for `sync`. Jira requires a bounded query, so it limits to recent tickets. */
+export const DEFAULT_SYNC_JQL = "updated >= -30d ORDER BY updated DESC";
+
+export const DEFAULT_SYNC_LIMIT = 50;
+export const MAX_SYNC_LIMIT = 1000;
+
 export const ProfileNameSchema = z
   .string()
   .trim()
@@ -106,4 +112,27 @@ export function promptValidator(
     const result = schema.safeParse(value ?? "");
     return result.success ? undefined : result.error.issues[0]?.message;
   };
+}
+
+/** Stricli `parse` function for `--profile`. */
+export function parseProfileName(input: string): string {
+  const result = ProfileNameSchema.safeParse(input);
+  if (!result.success) throw new Error(result.error.issues[0]?.message ?? "Invalid profile name");
+  return result.data;
+}
+
+/** Stricli `parse` function for `--jql`. */
+export function parseJql(input: string): string {
+  const jql = input.trim();
+  if (!jql) throw new Error("JQL must not be empty");
+  return jql;
+}
+
+/** Stricli `parse` function for `--limit`: a whole number from 1 to MAX_SYNC_LIMIT. */
+export function parseLimit(input: string): number {
+  const value = Number(input);
+  if (!/^\d+$/.test(input.trim()) || value < 1 || value > MAX_SYNC_LIMIT) {
+    throw new Error(`Limit must be a whole number from 1 to ${MAX_SYNC_LIMIT}`);
+  }
+  return value;
 }

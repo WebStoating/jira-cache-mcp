@@ -11,9 +11,10 @@ The entry point is `src/index.ts`.
 
 - `src/index.ts`: entry point; loads `.env`, then runs the Stricli app with the real context.
 - `src/app.ts`: the [Stricli](https://bloomberg.github.io/stricli/) application and its route map (`@stricli/core`).
-- `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions) and `profilesPath`. `buildContext()` builds the real one.
+- `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions), `profilesPath` and `createJiraClient`. `buildContext()` builds the real one.
 - `src/commands/<name>.ts`: one Stricli command per file (`configure`, `sync`, `query`), built with `buildCommand`.
 - `src/validation.ts`: all input validation. `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws, so it works as a Stricli `parse` function) and the Zod schemas for profiles and the profiles file. `promptValidator()` turns a schema into a clack `validate` function.
+- `src/jira.ts`: the only module that imports [jira.js](https://github.com/MrRefactoring/jira.js) (v6, Jira Cloud REST API v3). Wraps it behind the small `JiraClient` interface (`searchIssues`), plus `toIssueSummary` and `describeJiraError` (turns jira.js errors into actionable messages).
 - `src/profiles.ts`: reads and writes the profiles file (`loadProfiles`, `saveProfiles`, `upsertProfile`).
 - `src/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
 - `src/test-support.ts`: test helpers (`runCli`, `fakePrompts`, `tempDir`). Not part of the build.
@@ -32,6 +33,14 @@ The entry point is `src/index.ts`.
 - Commands call clack through `this.prompts`, never by importing `@clack/prompts` directly, so tests can swap in `fakePrompts`. If a command needs another clack function, add it to the `Prompts` type in `src/context.ts` and to `fakePrompts`.
 - Validate prompt input with the Zod schemas from `src/validation.ts` via `promptValidator(schema)`, then parse the answer with the same schema.
 - Handle Ctrl+C: check every answer with `prompts.isCancel`, call `prompts.cancel(...)`, save nothing, and set `this.process.exitCode` to 130.
+
+## Jira access
+
+- Commands reach Jira only through `this.createJiraClient(profile)`, never by importing `jira.js` directly. Add new Jira operations to the `JiraClient` interface in `src/jira.ts`.
+- Profiles use basic auth (email + API token), so the client is the Jira Cloud one (`createCloudClient`).
+- Search uses `GET /rest/api/3/search/jql` (`issueSearch.searchIssues`) with `nextPageToken` paging. Jira rejects unbounded JQL, so always send a bounded query (see `DEFAULT_SYNC_JQL`).
+- Command tests pass a fake `createJiraClient` to `runCli`. `src/jira.test.ts` tests the real jira.js client by stubbing `globalThis.fetch`. Tests never call a real Jira.
+- Pass Jira errors through `describeJiraError` and report them with `prompts.cancel` + `this.process.exitCode = 1`.
 
 ## Configuration file
 

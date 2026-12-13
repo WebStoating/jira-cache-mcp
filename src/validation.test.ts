@@ -3,6 +3,9 @@ import { describe, test } from "node:test";
 import {
   EmailSchema,
   parseIssueKey,
+  parseJql,
+  parseLimit,
+  parseProfileName,
   ProfileNameSchema,
   promptValidator,
   SiteUrlSchema,
@@ -85,5 +88,25 @@ describe("profile schemas", () => {
     assert.equal(validate("me@example.com"), undefined);
     assert.equal(validate("nope"), "Enter a valid email address");
     assert.equal(validate(undefined), "Enter a valid email address");
+  });
+});
+
+describe("sync flag parsers", () => {
+  test("parseLimit accepts whole numbers from 1 to 1000", () => {
+    assert.equal(parseLimit("1"), 1);
+    assert.equal(parseLimit("1000"), 1000);
+    for (const bad of ["0", "1001", "-1", "1.5", "abc", ""]) {
+      assert.throws(() => parseLimit(bad), /whole number/, bad);
+    }
+  });
+
+  test("parseJql trims and rejects empty queries", () => {
+    assert.equal(parseJql(" project = X "), "project = X");
+    assert.throws(() => parseJql("  "), /must not be empty/);
+  });
+
+  test("parseProfileName validates profile names", () => {
+    assert.equal(parseProfileName("work"), "work");
+    assert.throws(() => parseProfileName("bad name"));
   });
 });
