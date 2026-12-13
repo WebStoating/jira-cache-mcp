@@ -10,7 +10,7 @@ const profile = {
 };
 
 describe("toTicket", () => {
-  test("reads ID, type, status, title, description and labels", () => {
+  test("reads ID, type, status, summary, description and labels", () => {
     const ticket = toTicket({
       key: "PROJ-1",
       fields: {
@@ -30,7 +30,7 @@ describe("toTicket", () => {
       key: "PROJ-1",
       type: "Bug",
       status: "In Progress",
-      title: "Fix login",
+      summary: "Fix login",
       description: "Steps to reproduce",
       labels: ["auth", "web"],
     });
@@ -41,7 +41,7 @@ describe("toTicket", () => {
       key: "A-1",
       type: "",
       status: "",
-      title: "",
+      summary: "",
       description: "",
       labels: [],
     });
@@ -89,7 +89,7 @@ describe("createJiraClient", () => {
         key: "PROJ-1",
         type: "Task",
         status: "Open",
-        title: "Title PROJ-1",
+        summary: "Title PROJ-1",
         description: "",
         labels: [],
       },

@@ -40,7 +40,7 @@ describe("sync", () => {
       key: "PROJ-1",
       type: "Bug",
       status: "In Progress",
-      title: "Fix login",
+      summary: "Fix login",
       description: "Users are sent to a blank page.\nHappens on Safari only.",
       labels: ["auth", "web"],
     },
@@ -48,7 +48,7 @@ describe("sync", () => {
       key: "PROJ-2",
       type: "Story",
       status: "To Do",
-      title: "Add search",
+      summary: "Add search",
       description: "",
       labels: [],
     },
@@ -75,7 +75,7 @@ describe("sync", () => {
     ]);
   });
 
-  test("shows ID, type, status and title, then description, summary and labels", async () => {
+  test("shows ID, type, status and summary, then description and labels", async () => {
     const result = await sync([]);
     const output = result.output.join("\n");
 
@@ -83,13 +83,11 @@ describe("sync", () => {
     assert.ok(result.output.includes("PROJ-1 · Bug · In Progress · Fix login"));
     assert.ok(
       result.output.includes(
-        "Description:\nUsers are sent to a blank page.\nHappens on Safari only.\n\nSummary: Fix login\n\nLabels: auth, web",
+        "Description:\nUsers are sent to a blank page.\nHappens on Safari only.\n\nLabels: auth, web",
       ),
     );
     assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
-    assert.ok(
-      result.output.includes("Description:\n(none)\n\nSummary: Add search\n\nLabels: (none)"),
-    );
+    assert.ok(result.output.includes("Description:\n(none)\n\nLabels: (none)"));
   });
 
   test("uses the profile, JQL and limit given as flags", async () => {
@@ -165,7 +163,7 @@ describe("ticket formatting", () => {
     key: "A-1",
     type: "",
     status: "",
-    title: "Title",
+    summary: "Title",
     description: "x".repeat(MAX_DESCRIPTION_LENGTH + 10),
     labels: [],
   };

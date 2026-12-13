@@ -20,8 +20,8 @@ export interface Ticket {
   readonly type: string;
   /** Status name, such as `In Progress`. */
   readonly status: string;
-  /** The ticket's title (Jira's `summary` field). */
-  readonly title: string;
+  /** The ticket's summary (Jira's `summary` field). */
+  readonly summary: string;
   /** Plain-text description, converted from Atlassian Document Format. */
   readonly description: string;
   readonly labels: readonly string[];
@@ -64,7 +64,7 @@ export function toTicket(issue: {
     key: issue.key ?? issue.id ?? "(no key)",
     type: nameOf(fields.issuetype),
     status: nameOf(fields.status),
-    title: typeof fields.summary === "string" ? fields.summary : "",
+    summary: typeof fields.summary === "string" ? fields.summary : "",
     description: adfToText(fields.description),
     labels,
   };

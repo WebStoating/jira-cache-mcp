@@ -25,19 +25,18 @@ function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max).trimEnd()}…`;
 }
 
-/** Header line: Ticket ID · Issue Type · Status · Title. */
+/** Header line: Ticket ID · Issue Type · Status · Summary. */
 export function formatTicketHeader(ticket: Ticket): string {
-  return [ticket.key, ticket.type || "-", ticket.status || "-", ticket.title].join(" · ");
+  return [ticket.key, ticket.type || "-", ticket.status || "-", ticket.summary].join(" · ");
 }
 
-/** Details below the header: description, summary and labels. */
+/** Details below the header: description and labels. */
 export function formatTicketDetails(ticket: Ticket): string {
   const description = ticket.description
     ? truncate(ticket.description, MAX_DESCRIPTION_LENGTH)
     : "(none)";
   return [
     `Description:\n${description}`,
-    `Summary: ${ticket.title || "(none)"}`,
     `Labels: ${ticket.labels.length > 0 ? ticket.labels.join(", ") : "(none)"}`,
   ].join("\n\n");
 }
@@ -115,6 +114,6 @@ export const syncCommand = buildCommand({
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and title, followed by its description, summary and labels.",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its description and labels.",
   },
 });
