@@ -9,6 +9,7 @@ The entry point is `src/index.ts`.
 
 ## Toolchain
 
+- **Package manager:** pnpm (version pinned in `packageManager`). Always use `pnpm`, never `npm` or `yarn`; the lockfile is `pnpm-lock.yaml`.
 - **Runtime:** Node.js >= 22.18. Node runs `.ts` files directly through built-in type stripping, so there is no separate dev runner (no `tsx`/`ts-node`).
 - **TypeScript:** used for type checking (`tsc`, `noEmit`) and for the production build (`tsconfig.build.json` → `dist/`).
   - `erasableSyntaxOnly` is on: do not use `enum`, `namespace`, parameter properties or other syntax that Node can't strip. Use `as const` objects and union types instead.
@@ -20,20 +21,20 @@ The entry point is `src/index.ts`.
 
 ## Commands
 
-| Command             | What it does                                                    |
-| ------------------- | --------------------------------------------------------------- |
-| `npm run run`       | Run the CLI from source (`node src/index.ts`). `npm start` too. |
-| `npm test`          | Run all `src/**/*.test.ts` tests                                |
-| `npm run lint`      | Check formatting (`oxfmt --check`), lint (`oxlint`), type check |
-| `npm run format`    | Format all files in place with oxfmt                            |
-| `npm run typecheck` | Type check only (`tsc`)                                         |
-| `npm run build`     | Compile to `dist/` (the published `bin`)                        |
+| Command              | What it does                                                     |
+| -------------------- | ---------------------------------------------------------------- |
+| `pnpm dev`           | Run the CLI from source (`node src/index.ts`). `pnpm start` too. |
+| `pnpm test`          | Run all `src/**/*.test.ts` tests                                 |
+| `pnpm run lint`      | Check formatting (`oxfmt --check`), lint (`oxlint`), type check  |
+| `pnpm run format`    | Format all files in place with oxfmt                             |
+| `pnpm run typecheck` | Type check only (`tsc`)                                          |
+| `pnpm run build`     | Compile to `dist/` (the published `bin`)                         |
 
-Before reporting work as done, run `npm run lint` and `npm test`.
+Before reporting work as done, run `pnpm run lint` and `pnpm test`.
 
 ## Git hooks and commits
 
-Hooks are managed by husky (`.husky/`) and installed by `npm install` (`prepare` script).
+Hooks are managed by husky (`.husky/`) and installed by `pnpm install` (`prepare` script).
 
 - **pre-commit** runs lint-staged on staged files: **oxfmt first, then `oxlint --fix`**. Keep this order: formatting always comes before linting.
 - **commit-msg** runs commitlint with `@commitlint/config-conventional`.

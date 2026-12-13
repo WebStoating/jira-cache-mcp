@@ -12,7 +12,7 @@
   ],
   "type": "module",
   "scripts": {
-    "run": "node src/index.ts",
+    "dev": "node src/index.ts",
     "start": "node src/index.ts",
     "build": "tsc -p tsconfig.build.json",
     "test": "node --test \"src/**/*.test.ts\"",
@@ -42,5 +42,6 @@
   },
   "engines": {
     "node": ">=22.18"
-  }
+  },
+  "packageManager": "pnpm@12.25.1"
 }
