@@ -7,6 +7,14 @@ Guidance for Claude Code when working in this repository.
 `jira-cache-mcp` is a Node.js CLI written entirely in TypeScript (ES modules, `"type": "module"`).
 The entry point is `src/index.ts`.
 
+## Layout
+
+- `src/index.ts`: entry point; calls `run()` and sets `process.exitCode`.
+- `src/cli.ts`: argument parsing (`node:util` `parseArgs`, no CLI framework) and command dispatch.
+- `src/commands/<name>.ts`: one file per command (`configure`, `sync`, `query`). Each takes an `Io` and returns an exit code; don't call `console` or `process.exit` directly, so commands stay testable.
+- `src/io.ts`: the `Io` output interface and its console implementation.
+- `src/jira.ts`: Jira helpers, such as `parseIssueKey` (validates and uppercases ticket IDs like `PROJ-123`).
+
 ## Toolchain
 
 - **Package manager:** pnpm (version pinned in `packageManager`). Always use `pnpm`, never `npm` or `yarn`; the lockfile is `pnpm-lock.yaml`.

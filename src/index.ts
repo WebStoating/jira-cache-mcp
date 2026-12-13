@@ -1,3 +1,5 @@
 #!/usr/bin/env node
+import { run } from "./cli.ts";
+import { consoleIo } from "./io.ts";
 
-console.log("Hello, world!");
+process.exitCode = run(process.argv.slice(2), consoleIo);
