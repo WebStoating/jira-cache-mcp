@@ -14,6 +14,18 @@ The entry point is `src/index.ts`.
 - `src/commands/<name>.ts`: one file per command (`configure`, `sync`, `query`). Each takes an `Io` and returns an exit code; don't call `console` or `process.exit` directly, so commands stay testable.
 - `src/io.ts`: the `Io` output interface and its console implementation.
 - `src/jira.ts`: Jira helpers, such as `parseIssueKey` (validates and uppercases ticket IDs like `PROJ-123`).
+- `src/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
+
+## Environment variables
+
+Configuration comes from environment variables, optionally loaded from a `.env` file (dotenv format) by Node's built-in `process.loadEnvFile`; there is no `dotenv` dependency. Variables already set in the shell win over `.env`, and a missing `.env` is fine.
+
+- `.env` is git-ignored and must never be committed.
+- `.env.sample` is the committed template. When adding a new variable, add it to `.env.sample` with a placeholder value and a comment.
+
+| Variable         | Purpose        |
+| ---------------- | -------------- |
+| `OPENAI_API_KEY` | OpenAI API key |
 
 ## Toolchain
 
