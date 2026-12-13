@@ -1,0 +1,46 @@
+{
+  "name": "jira-cache-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "",
+  "license": "Apache-2.0",
+  "bin": {
+    "jira-cache-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "run": "node src/index.ts",
+    "start": "node src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "lint": "oxfmt --check && oxlint && tsc",
+    "format": "oxfmt",
+    "typecheck": "tsc",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/node": "^26.6.12",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "typescript": "^7.0.2"
+  },
+  "lint-staged": {
+    "*.{ts,mts,cts,js,mjs,cjs}": [
+      "oxfmt --no-error-on-unmatched-pattern",
+      "oxlint --fix"
+    ],
+    "*.{json,jsonc,md,yml,yaml}": [
+      "oxfmt --no-error-on-unmatched-pattern"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

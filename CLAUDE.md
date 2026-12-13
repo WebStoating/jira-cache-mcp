@@ -1,0 +1,43 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+## Project
+
+`jira-cache-mcp` is a Node.js CLI written entirely in TypeScript (ES modules, `"type": "module"`).
+The entry point is `src/index.ts`.
+
+## Toolchain
+
+- **Runtime:** Node.js >= 22.18. Node runs `.ts` files directly through built-in type stripping, so there is no separate dev runner (no `tsx`/`ts-node`).
+- **TypeScript:** used for type checking (`tsc`, `noEmit`) and for the production build (`tsconfig.build.json` → `dist/`).
+  - `erasableSyntaxOnly` is on: do not use `enum`, `namespace`, parameter properties or other syntax that Node can't strip. Use `as const` objects and union types instead.
+  - `verbatimModuleSyntax` is on: use `import type` for type-only imports.
+  - Import local modules with the `.ts` extension (`import { x } from "./x.ts"`); `rewriteRelativeImportExtensions` rewrites them to `.js` in the build.
+- **Formatter:** [oxfmt](https://oxc.rs) (`.oxfmtrc.json`).
+- **Linter:** [oxlint](https://oxc.rs) (`.oxlintrc.json`).
+- **Tests:** Node's built-in test runner (`node:test` + `node:assert/strict`). Test files sit next to the code as `*.test.ts`.
+
+## Commands
+
+| Command             | What it does                                                    |
+| ------------------- | --------------------------------------------------------------- |
+| `npm run run`       | Run the CLI from source (`node src/index.ts`). `npm start` too. |
+| `npm test`          | Run all `src/**/*.test.ts` tests                                |
+| `npm run lint`      | Check formatting (`oxfmt --check`), lint (`oxlint`), type check |
+| `npm run format`    | Format all files in place with oxfmt                            |
+| `npm run typecheck` | Type check only (`tsc`)                                         |
+| `npm run build`     | Compile to `dist/` (the published `bin`)                        |
+
+Before reporting work as done, run `npm run lint` and `npm test`.
+
+## Git hooks and commits
+
+Hooks are managed by husky (`.husky/`) and installed by `npm install` (`prepare` script).
+
+- **pre-commit** runs lint-staged on staged files: **oxfmt first, then `oxlint --fix`**. Keep this order: formatting always comes before linting.
+- **commit-msg** runs commitlint with `@commitlint/config-conventional`.
+
+Commits must follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope?): subject`, e.g. `feat: add issue cache`, `fix(cli): handle missing config`, `chore: bump deps`. Allowed types: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`.
+
+Do not bypass hooks with `--no-verify`.
