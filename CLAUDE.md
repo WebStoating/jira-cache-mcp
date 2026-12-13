@@ -9,10 +9,14 @@ The entry point is `src/index.ts`.
 
 ## Layout
 
-- `src/index.ts`: entry point; loads `.env`, then runs the Stricli app with `process`.
+- `src/index.ts`: entry point; loads `.env`, then runs the Stricli app with the real context.
 - `src/app.ts`: the [Stricli](https://bloomberg.github.io/stricli/) application and its route map (`@stricli/core`).
+- `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions) and `profilesPath`. `buildContext()` builds the real one.
 - `src/commands/<name>.ts`: one Stricli command per file (`configure`, `sync`, `query`), built with `buildCommand`.
-- `src/validation.ts`: input validation, such as `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws on invalid input so it works as a Stricli `parse` function). Put all input validation here.
+- `src/validation.ts`: all input validation. `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws, so it works as a Stricli `parse` function) and the Zod schemas for profiles and the profiles file. `promptValidator()` turns a schema into a clack `validate` function.
+- `src/profiles.ts`: reads and writes the profiles file (`loadProfiles`, `saveProfiles`, `upsertProfile`).
+- `src/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
+- `src/test-support.ts`: test helpers (`runCli`, `fakePrompts`, `tempDir`). Not part of the build.
 
 ## CLI rules
 
@@ -20,8 +24,28 @@ The entry point is `src/index.ts`.
 - Add a command by creating `src/commands/<name>.ts` with `buildCommand` and registering it in the route map in `src/app.ts`.
 - Define positional arguments and flags in the command's `parameters` and validate them with `parse` functions, not inside `func`.
 - In command functions, write output through `this.process.stdout` / `this.process.stderr` (the Stricli context). Don't call `console` or `process.exit`; return or throw an `Error` instead. This keeps commands testable.
-- Test commands end to end with `run(app, argv, { process: fakeProcess })`, as in `src/app.test.ts`. Stricli sets `process.exitCode` (see `ExitCode`; argument errors are negative codes, not 1).
-- `src/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
+- Test commands end to end with `runCli(argv, { answers, profilesPath })` from `src/test-support.ts`. Stricli sets `process.exitCode` (see `ExitCode`; argument errors are negative codes, not 1) and catches errors thrown by commands, so check `exitCode`/`stderr` rather than expecting a rejection.
+
+## Interactive prompts (TUI)
+
+- Use [@clack/prompts](https://bomb.sh/docs/clack/packages/prompts/) for all interactive input and TUI output. Don't add other prompt libraries.
+- Commands call clack through `this.prompts`, never by importing `@clack/prompts` directly, so tests can swap in `fakePrompts`. If a command needs another clack function, add it to the `Prompts` type in `src/context.ts` and to `fakePrompts`.
+- Validate prompt input with the Zod schemas from `src/validation.ts` via `promptValidator(schema)`, then parse the answer with the same schema.
+- Handle Ctrl+C: check every answer with `prompts.isCancel`, call `prompts.cancel(...)`, save nothing, and set `this.process.exitCode` to 130.
+
+## Configuration file
+
+Jira connection profiles live in `~/.jira-cache-mcp/profiles.yaml`, written by `configure`:
+
+```yaml
+profiles:
+  - name: default # letters, digits, '-', '_'; unique
+    email: me@example.com # Jira email for basic auth
+    token: <api-token> # from https://id.atlassian.com/manage-profile/security/api-tokens
+```
+
+- The file is validated with `ProfilesFileSchema` (Zod) both when it is read and before it is written. An invalid file is reported, never overwritten.
+- It holds API tokens: the directory is created with mode `0700` and the file with `0600`, and the file is written atomically (temp file + rename). Never log or print tokens.
 
 ## Environment variables
 

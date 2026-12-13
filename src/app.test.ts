@@ -1,19 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ExitCode, run, type StricliProcess } from "@stricli/core";
-import { app } from "./app.ts";
+import { ExitCode } from "@stricli/core";
+import { runCli } from "./test-support.ts";
 
-async function cli(...argv: string[]) {
-  let stdout = "";
-  let stderr = "";
-  const process: StricliProcess = {
-    stdout: { write: (s) => void (stdout += s) },
-    stderr: { write: (s) => void (stderr += s) },
-    env: {},
-  };
-  await run(app, argv, { process });
-  return { exitCode: process.exitCode ?? ExitCode.Success, stdout, stderr };
-}
+const cli = (...argv: string[]) => runCli(argv);
 
 describe("app", () => {
   test("--help lists all commands", async () => {
@@ -32,12 +22,6 @@ describe("app", () => {
   test("fails on an unknown flag", async () => {
     const result = await cli("sync", "--bogus");
     assert.equal(result.exitCode, ExitCode.InvalidArgument);
-  });
-
-  test("configure prints a test message", async () => {
-    const result = await cli("configure");
-    assert.equal(result.exitCode, ExitCode.Success);
-    assert.match(result.stdout, /^configure:/);
   });
 
   test("sync prints a test message", async () => {
