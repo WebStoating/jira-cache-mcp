@@ -12,7 +12,7 @@ The entry point is `src/index.ts`.
 - `src/index.ts`: entry point; loads `.env`, then runs the Stricli app with `process`.
 - `src/app.ts`: the [Stricli](https://bloomberg.github.io/stricli/) application and its route map (`@stricli/core`).
 - `src/commands/<name>.ts`: one Stricli command per file (`configure`, `sync`, `query`), built with `buildCommand`.
-- `src/jira.ts`: Jira helpers, such as `parseIssueKey` (validates and uppercases ticket IDs like `PROJ-123`; throws on invalid input so it works as a Stricli `parse` function).
+- `src/validation.ts`: input validation, such as `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws on invalid input so it works as a Stricli `parse` function). Put all input validation here.
 
 ## CLI rules
 

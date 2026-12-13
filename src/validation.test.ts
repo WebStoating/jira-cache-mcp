@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseIssueKey } from "./jira.ts";
+import { parseIssueKey } from "./validation.ts";
 
 test("accepts valid Jira issue keys", () => {
   assert.equal(parseIssueKey("PROJ-123"), "PROJ-123");
