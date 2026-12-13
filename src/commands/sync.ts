@@ -1,6 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import type { AppContext } from "../context.ts";
-import { describeJiraError, type IssueSummary } from "../jira.ts";
+import { describeJiraError, type Ticket } from "../jira.ts";
 import { loadProfiles } from "../profiles.ts";
 import {
   DEFAULT_PROFILE_NAME,
@@ -18,8 +18,28 @@ interface SyncFlags {
   readonly limit: number;
 }
 
-function formatField({ id, name }: IssueSummary["fields"][number]): string {
-  return name === id || !id.startsWith("customfield_") ? name : `${name} (${id})`;
+/** Longest description `sync` prints; longer ones are cut and marked with "…". */
+export const MAX_DESCRIPTION_LENGTH = 500;
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max).trimEnd()}…`;
+}
+
+/** Header line: Ticket ID · Issue Type · Status · Title. */
+export function formatTicketHeader(ticket: Ticket): string {
+  return [ticket.key, ticket.type || "-", ticket.status || "-", ticket.title].join(" · ");
+}
+
+/** Details below the header: description, summary and labels. */
+export function formatTicketDetails(ticket: Ticket): string {
+  const description = ticket.description
+    ? truncate(ticket.description, MAX_DESCRIPTION_LENGTH)
+    : "(none)";
+  return [
+    `Description:\n${description}`,
+    `Summary: ${ticket.title || "(none)"}`,
+    `Labels: ${ticket.labels.length > 0 ? ticket.labels.join(", ") : "(none)"}`,
+  ].join("\n\n");
 }
 
 async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
@@ -45,9 +65,9 @@ async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
 
   const spin = prompts.spinner();
   spin.start(`Fetching tickets from ${profile.url} (profile "${profile.name}")`);
-  let issues: IssueSummary[];
+  let tickets: Ticket[];
   try {
-    issues = await this.createJiraClient(profile).searchIssues({
+    tickets = await this.createJiraClient(profile).searchIssues({
       jql: flags.jql,
       limit: flags.limit,
     });
@@ -56,16 +76,14 @@ async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
     fail(describeJiraError(error, profile));
     return;
   }
-  spin.stop(`Fetched ${issues.length} ticket${issues.length === 1 ? "" : "s"}`);
+  spin.stop(`Fetched ${tickets.length} ticket${tickets.length === 1 ? "" : "s"}`);
 
-  if (issues.length === 0) {
+  if (tickets.length === 0) {
     prompts.log.warn(`No tickets match: ${flags.jql}`);
   }
-  for (const issue of issues) {
-    prompts.log.step(`${issue.key}  ${issue.title}`);
-    prompts.log.message(
-      `Fields (${issue.fields.length}): ${issue.fields.map(formatField).join(", ")}`,
-    );
+  for (const ticket of tickets) {
+    prompts.log.step(formatTicketHeader(ticket));
+    prompts.log.message(formatTicketDetails(ticket));
   }
   prompts.outro("Done");
 }
@@ -95,8 +113,8 @@ export const syncCommand = buildCommand({
     },
   },
   docs: {
-    brief: "Fetch Jira tickets and show their IDs, titles and fields",
+    brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, title and the fields that have a value.",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and title, followed by its description, summary and labels.",
   },
 });

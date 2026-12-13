@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { ExitCode } from "@stricli/core";
-import type { JiraClientFactory, SearchOptions } from "../jira.ts";
+import type { JiraClientFactory, SearchOptions, Ticket } from "../jira.ts";
 import { saveProfiles } from "../profiles.ts";
 import { runCli, tempDir } from "../test-support.ts";
+import { formatTicketDetails, formatTicketHeader, MAX_DESCRIPTION_LENGTH } from "./sync.ts";
 import { DEFAULT_SYNC_JQL, DEFAULT_SYNC_LIMIT, type Profile } from "../validation.ts";
 
 const work: Profile = {
@@ -34,17 +35,23 @@ describe("sync", () => {
       },
     });
 
-  const issues = [
+  const issues: Ticket[] = [
     {
       key: "PROJ-1",
+      type: "Bug",
+      status: "In Progress",
       title: "Fix login",
-      fields: [
-        { id: "customfield_10020", name: "Sprint" },
-        { id: "status", name: "Status" },
-        { id: "summary", name: "Summary" },
-      ],
+      description: "Users are sent to a blank page.\nHappens on Safari only.",
+      labels: ["auth", "web"],
     },
-    { key: "PROJ-2", title: "Add search", fields: [{ id: "summary", name: "Summary" }] },
+    {
+      key: "PROJ-2",
+      type: "Story",
+      status: "To Do",
+      title: "Add search",
+      description: "",
+      labels: [],
+    },
   ];
 
   beforeEach(async () => {
@@ -68,15 +75,21 @@ describe("sync", () => {
     ]);
   });
 
-  test("shows ticket ID, title and fields", async () => {
+  test("shows ID, type, status and title, then description, summary and labels", async () => {
     const result = await sync([]);
     const output = result.output.join("\n");
 
     assert.match(output, /Fetched 2 tickets/);
-    assert.match(output, /PROJ-1 {2}Fix login/);
-    assert.match(output, /Fields \(3\): Sprint \(customfield_10020\), Status, Summary/);
-    assert.match(output, /PROJ-2 {2}Add search/);
-    assert.match(output, /Fields \(1\): Summary/);
+    assert.ok(result.output.includes("PROJ-1 · Bug · In Progress · Fix login"));
+    assert.ok(
+      result.output.includes(
+        "Description:\nUsers are sent to a blank page.\nHappens on Safari only.\n\nSummary: Fix login\n\nLabels: auth, web",
+      ),
+    );
+    assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
+    assert.ok(
+      result.output.includes("Description:\n(none)\n\nSummary: Add search\n\nLabels: (none)"),
+    );
   });
 
   test("uses the profile, JQL and limit given as flags", async () => {
@@ -144,5 +157,26 @@ describe("sync", () => {
       assert.equal(result.exitCode, ExitCode.InvalidArgument, argv.join(" "));
     }
     assert.equal(calls.length, 0);
+  });
+});
+
+describe("ticket formatting", () => {
+  const ticket: Ticket = {
+    key: "A-1",
+    type: "",
+    status: "",
+    title: "Title",
+    description: "x".repeat(MAX_DESCRIPTION_LENGTH + 10),
+    labels: [],
+  };
+
+  test("shows '-' for a missing type or status", () => {
+    assert.equal(formatTicketHeader(ticket), "A-1 · - · - · Title");
+  });
+
+  test("cuts long descriptions", () => {
+    const details = formatTicketDetails(ticket);
+    assert.ok(details.includes(`${"x".repeat(MAX_DESCRIPTION_LENGTH)}…`));
+    assert.ok(!details.includes("x".repeat(MAX_DESCRIPTION_LENGTH + 1)));
   });
 });

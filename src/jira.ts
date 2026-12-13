@@ -7,24 +7,24 @@ import {
   isNotFoundError,
   isRateLimitError,
 } from "jira.js";
+import { adfToText } from "./adf.ts";
 import type { Profile } from "./validation.ts";
 
 /** Largest page the Jira search endpoint returns. */
 const MAX_PAGE_SIZE = 100;
 
-export interface IssueField {
-  /** Field ID, such as `summary` or `customfield_10020`. */
-  readonly id: string;
-  /** Display name, such as `Summary` or `Sprint`. */
-  readonly name: string;
-}
-
-export interface IssueSummary {
+export interface Ticket {
   /** Ticket ID, such as `PROJ-123`. */
   readonly key: string;
+  /** Issue type name, such as `Bug` or `Story`. */
+  readonly type: string;
+  /** Status name, such as `In Progress`. */
+  readonly status: string;
+  /** The ticket's title (Jira's `summary` field). */
   readonly title: string;
-  /** Fields that have a value on this ticket, sorted by name. */
-  readonly fields: readonly IssueField[];
+  /** Plain-text description, converted from Atlassian Document Format. */
+  readonly description: string;
+  readonly labels: readonly string[];
 }
 
 export interface SearchOptions {
@@ -34,31 +34,39 @@ export interface SearchOptions {
 
 /** The Jira operations the CLI uses. Tests replace it with a fake. */
 export interface JiraClient {
-  searchIssues(options: SearchOptions): Promise<IssueSummary[]>;
+  searchIssues(options: SearchOptions): Promise<Ticket[]>;
 }
 
 export type JiraClientFactory = (profile: Profile) => JiraClient;
 
-function hasValue(value: unknown): boolean {
-  if (value === null || value === undefined || value === "") return false;
-  if (Array.isArray(value)) return value.length > 0;
-  return true;
+/** Jira fields `searchIssues` requests; `toTicket` reads only these. */
+export const TICKET_FIELDS = ["summary", "issuetype", "status", "description", "labels"];
+
+function nameOf(value: unknown): string {
+  if (typeof value === "object" && value !== null && "name" in value) {
+    const { name } = value;
+    if (typeof name === "string") return name;
+  }
+  return "";
 }
 
-/** Builds an `IssueSummary` from a raw Jira issue and the search's field-name map. */
-export function toIssueSummary(
-  issue: { key?: string; id?: string; fields?: Record<string, unknown> },
-  names: Record<string, string> = {},
-): IssueSummary {
-  const fields = Object.entries(issue.fields ?? {})
-    .filter(([, value]) => hasValue(value))
-    .map(([id]) => ({ id, name: names[id] ?? id }))
-    .toSorted((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
-  const summary = issue.fields?.summary;
+/** Builds a `Ticket` from a raw Jira issue. */
+export function toTicket(issue: {
+  key?: string;
+  id?: string;
+  fields?: Record<string, unknown>;
+}): Ticket {
+  const fields = issue.fields ?? {};
+  const labels = Array.isArray(fields.labels)
+    ? fields.labels.filter((label): label is string => typeof label === "string")
+    : [];
   return {
     key: issue.key ?? issue.id ?? "(no key)",
-    title: typeof summary === "string" ? summary : "",
-    fields,
+    type: nameOf(fields.issuetype),
+    status: nameOf(fields.status),
+    title: typeof fields.summary === "string" ? fields.summary : "",
+    description: adfToText(fields.description),
+    labels,
   };
 }
 
@@ -71,22 +79,21 @@ export function createJiraClient(profile: Profile): JiraClient {
 
   return {
     async searchIssues({ jql, limit }) {
-      const issues: IssueSummary[] = [];
+      const tickets: Ticket[] = [];
       let nextPageToken: string | undefined;
       do {
         const page = await jira.issueSearch.searchIssues({
           jql,
-          maxResults: Math.min(MAX_PAGE_SIZE, limit - issues.length),
-          fields: ["*all"],
-          expand: "names",
+          maxResults: Math.min(MAX_PAGE_SIZE, limit - tickets.length),
+          fields: TICKET_FIELDS,
           nextPageToken,
         });
         for (const issue of page.issues ?? []) {
-          issues.push(toIssueSummary(issue, page.names));
+          tickets.push(toTicket(issue));
         }
         nextPageToken = page.nextPageToken ?? undefined;
-      } while (nextPageToken && issues.length < limit);
-      return issues.slice(0, limit);
+      } while (nextPageToken && tickets.length < limit);
+      return tickets.slice(0, limit);
     },
   };
 }

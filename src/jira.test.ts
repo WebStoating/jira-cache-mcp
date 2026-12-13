@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { createJiraClient, describeJiraError, toIssueSummary } from "./jira.ts";
+import { createJiraClient, describeJiraError, TICKET_FIELDS, toTicket } from "./jira.ts";
 
 const profile = {
   name: "default",
@@ -9,47 +9,51 @@ const profile = {
   token: "secret-token",
 };
 
-describe("toIssueSummary", () => {
-  test("keeps fields that have a value and uses display names", () => {
-    const summary = toIssueSummary(
-      {
-        key: "PROJ-1",
-        fields: {
-          summary: "Fix login",
-          status: { name: "Open" },
-          customfield_10020: [{ id: 1 }],
-          assignee: null,
-          description: "",
-          labels: [],
-          priority: undefined,
-        },
-      },
-      { summary: "Summary", status: "Status", customfield_10020: "Sprint" },
-    );
-
-    assert.deepEqual(summary, {
+describe("toTicket", () => {
+  test("reads ID, type, status, title, description and labels", () => {
+    const ticket = toTicket({
       key: "PROJ-1",
+      fields: {
+        summary: "Fix login",
+        issuetype: { id: "1", name: "Bug" },
+        status: { id: "3", name: "In Progress" },
+        description: {
+          type: "doc",
+          version: 1,
+          content: [{ type: "paragraph", content: [{ type: "text", text: "Steps to reproduce" }] }],
+        },
+        labels: ["auth", "web"],
+      },
+    });
+
+    assert.deepEqual(ticket, {
+      key: "PROJ-1",
+      type: "Bug",
+      status: "In Progress",
       title: "Fix login",
-      fields: [
-        { id: "customfield_10020", name: "Sprint" },
-        { id: "status", name: "Status" },
-        { id: "summary", name: "Summary" },
-      ],
+      description: "Steps to reproduce",
+      labels: ["auth", "web"],
     });
   });
 
-  test("falls back to field IDs and an empty title", () => {
-    assert.deepEqual(toIssueSummary({ key: "A-1", fields: { foo: 1 } }), {
+  test("uses empty values for missing fields", () => {
+    assert.deepEqual(toTicket({ key: "A-1", fields: { description: null } }), {
       key: "A-1",
+      type: "",
+      status: "",
       title: "",
-      fields: [{ id: "foo", name: "foo" }],
+      description: "",
+      labels: [],
     });
   });
 });
 
 const page = (keys: string[], nextPageToken?: string) => ({
-  issues: keys.map((key, i) => ({ id: String(i), key, fields: { summary: `Title ${key}` } })),
-  names: { summary: "Summary" },
+  issues: keys.map((key, i) => ({
+    id: String(i),
+    key,
+    fields: { summary: `Title ${key}`, issuetype: { name: "Task" }, status: { name: "Open" } },
+  })),
   nextPageToken,
   isLast: !nextPageToken,
 });
@@ -73,7 +77,7 @@ describe("createJiraClient", () => {
     globalThis.fetch = realFetch;
   });
 
-  test("searches with JQL, basic auth, all fields and field names", async () => {
+  test("searches with JQL, basic auth and only the fields it shows", async () => {
     pages.push(page(["PROJ-1"]));
     const issues = await createJiraClient(profile).searchIssues({
       jql: "project = PROJ",
@@ -81,7 +85,14 @@ describe("createJiraClient", () => {
     });
 
     assert.deepEqual(issues, [
-      { key: "PROJ-1", title: "Title PROJ-1", fields: [{ id: "summary", name: "Summary" }] },
+      {
+        key: "PROJ-1",
+        type: "Task",
+        status: "Open",
+        title: "Title PROJ-1",
+        description: "",
+        labels: [],
+      },
     ]);
     const [request] = requests;
     assert.ok(request);
@@ -89,8 +100,8 @@ describe("createJiraClient", () => {
     assert.equal(url.origin + url.pathname, "https://acme.atlassian.net/rest/api/3/search/jql");
     assert.equal(url.searchParams.get("jql"), "project = PROJ");
     assert.equal(url.searchParams.get("maxResults"), "10");
-    assert.equal(url.searchParams.get("fields"), "*all");
-    assert.equal(url.searchParams.get("expand"), "names");
+    assert.equal(url.searchParams.getAll("fields").join(","), TICKET_FIELDS.join(","));
+    assert.equal(url.searchParams.has("expand"), false);
     assert.equal(
       request.headers.get("authorization"),
       `Basic ${Buffer.from("me@example.com:secret-token").toString("base64")}`,
