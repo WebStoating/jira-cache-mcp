@@ -40,6 +40,7 @@ The entry point is `src/index.ts`.
 - Commands reach Jira only through `this.createJiraClient(profile)`, never by importing `jira.js` directly. Add new Jira operations to the `JiraClient` interface in `src/jira.ts`.
 - Profiles use basic auth (email + API token), so the client is the Jira Cloud one (`createCloudClient`).
 - Search uses `GET /rest/api/3/search/jql` (`issueSearch.searchIssues`) with `nextPageToken` paging. Jira rejects unbounded JQL, so always send a bounded query (see `DEFAULT_SYNC_JQL`).
+- jira.js validates responses with Zod and converts some fields: timestamps such as `updated` and `created` arrive as `Date` objects, not strings. Handle both (see `toIsoTimestamp`), and include such fields in the stubbed `fetch` responses in `src/jira.test.ts` so the conversion is tested.
 - Command tests pass a fake `createJiraClient` to `runCli`. `src/jira.test.ts` tests the real jira.js client by stubbing `globalThis.fetch`. Tests never call a real Jira.
 - Pass Jira errors through `describeJiraError` and report them with `prompts.cancel` + `this.process.exitCode = 1`.
 

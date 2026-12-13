@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { createJiraClient, describeJiraError, TICKET_FIELDS, toTicket } from "./jira.ts";
+import {
+  createJiraClient,
+  describeJiraError,
+  TICKET_FIELDS,
+  toIsoTimestamp,
+  toTicket,
+} from "./jira.ts";
 
 const profile = {
   name: "default",
@@ -8,6 +14,23 @@ const profile = {
   email: "me@example.com",
   token: "secret-token",
 };
+
+describe("toIsoTimestamp", () => {
+  test("converts Jira timestamps to ISO 8601 UTC", () => {
+    assert.equal(toIsoTimestamp("2026-12-10T14:23:45.123+0000"), "2026-12-10T14:23:45.123Z");
+    assert.equal(toIsoTimestamp("2026-12-10T09:23:45.123-0500"), "2026-12-10T14:23:45.123Z");
+  });
+
+  test("accepts Date objects, as jira.js returns them", () => {
+    assert.equal(toIsoTimestamp(new Date("2026-12-10T14:23:45.123Z")), "2026-12-10T14:23:45.123Z");
+  });
+
+  test("returns an empty string for missing or invalid values", () => {
+    for (const value of [undefined, null, "", "not a date", 123, new Date("nope")]) {
+      assert.equal(toIsoTimestamp(value), "", String(value));
+    }
+  });
+});
 
 describe("toTicket", () => {
   test("reads ID, type, status, summary, description and labels", () => {
@@ -23,6 +46,7 @@ describe("toTicket", () => {
           content: [{ type: "paragraph", content: [{ type: "text", text: "Steps to reproduce" }] }],
         },
         labels: ["auth", "web"],
+        updated: "2026-12-10T14:23:45.123+0000",
         issuelinks: [
           {
             id: "10",
@@ -45,6 +69,7 @@ describe("toTicket", () => {
       summary: "Fix login",
       description: "Steps to reproduce",
       labels: ["auth", "web"],
+      updated: "2026-12-10T14:23:45.123Z",
       related: [
         { key: "PROJ-7", type: "Blocks", direction: "outbound", relation: "blocks" },
         { key: "PROJ-3", type: "Blocks", direction: "inbound", relation: "is blocked by" },
@@ -72,6 +97,7 @@ describe("toTicket", () => {
       summary: "",
       description: "",
       labels: [],
+      updated: "",
       related: [],
     });
   });
@@ -81,7 +107,12 @@ const page = (keys: string[], nextPageToken?: string) => ({
   issues: keys.map((key, i) => ({
     id: String(i),
     key,
-    fields: { summary: `Title ${key}`, issuetype: { name: "Task" }, status: { name: "Open" } },
+    fields: {
+      summary: `Title ${key}`,
+      issuetype: { name: "Task" },
+      status: { name: "Open" },
+      updated: "2026-12-10T14:23:45.123+0000",
+    },
   })),
   nextPageToken,
   isLast: !nextPageToken,
@@ -121,6 +152,7 @@ describe("createJiraClient", () => {
         summary: "Title PROJ-1",
         description: "",
         labels: [],
+        updated: "2026-12-10T14:23:45.123Z",
         related: [],
       },
     ]);

@@ -36,12 +36,36 @@ export function formatRelatedTicket(related: RelatedTicket): string {
   return `- ${related.key} · ${related.type || "-"} · ${related.direction}${relation}`;
 }
 
-/** Details below the header: description, labels and related tickets. */
-export function formatTicketDetails(ticket: Ticket): string {
+/**
+ * Formats an ISO timestamp as `YYYY-MM-DD HH:mm <zone>` in the given time
+ * zone (default: the user's local one), for example `2026-12-10 15:23 GMT+1`.
+ */
+export function formatTimestamp(iso: string, timeZone?: string): string {
+  if (!iso) return "(unknown)";
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    })
+      .formatToParts(new Date(iso))
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${parts.timeZoneName}`;
+}
+
+/** Details below the header: last modified date, description, labels and related tickets. */
+export function formatTicketDetails(ticket: Ticket, timeZone?: string): string {
   const description = ticket.description
     ? truncate(ticket.description, MAX_DESCRIPTION_LENGTH)
     : "(none)";
   return [
+    `Last modified: ${formatTimestamp(ticket.updated, timeZone)}`,
     `Description:\n${description}`,
     `Labels: ${ticket.labels.length > 0 ? ticket.labels.join(", ") : "(none)"}`,
     ticket.related.length > 0
@@ -123,6 +147,6 @@ export const syncCommand = buildCommand({
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound).",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its last modified date, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound).",
   },
 });

@@ -9,6 +9,7 @@ import {
   formatRelatedTicket,
   formatTicketDetails,
   formatTicketHeader,
+  formatTimestamp,
   MAX_DESCRIPTION_LENGTH,
 } from "./sync.ts";
 import { DEFAULT_SYNC_JQL, DEFAULT_SYNC_LIMIT, type Profile } from "../validation.ts";
@@ -48,6 +49,7 @@ describe("sync", () => {
       summary: "Fix login",
       description: "Users are sent to a blank page.\nHappens on Safari only.",
       labels: ["auth", "web"],
+      updated: "2026-12-10T14:23:45.123Z",
       related: [
         { key: "PROJ-7", type: "Blocks", direction: "outbound", relation: "blocks" },
         { key: "PROJ-3", type: "Blocks", direction: "inbound", relation: "is blocked by" },
@@ -61,6 +63,7 @@ describe("sync", () => {
       summary: "Add search",
       description: "",
       labels: [],
+      updated: "",
       related: [],
     },
   ];
@@ -95,6 +98,7 @@ describe("sync", () => {
     assert.ok(
       result.output.includes(
         [
+          `Last modified: ${formatTimestamp("2026-12-10T14:23:45.123Z")}`,
           "Description:\nUsers are sent to a blank page.\nHappens on Safari only.",
           "Labels: auth, web",
           [
@@ -108,7 +112,9 @@ describe("sync", () => {
     );
     assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
     assert.ok(
-      result.output.includes("Description:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)"),
+      result.output.includes(
+        "Last modified: (unknown)\n\nDescription:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)",
+      ),
     );
   });
 
@@ -188,8 +194,26 @@ describe("ticket formatting", () => {
     summary: "Title",
     description: "x".repeat(MAX_DESCRIPTION_LENGTH + 10),
     labels: [],
+    updated: "",
     related: [],
   };
+
+  test("formats the last modified date in the given time zone", () => {
+    const iso = "2026-12-10T14:23:45.123Z";
+    assert.equal(formatTimestamp(iso, "UTC"), "2026-12-10 14:23 UTC");
+    assert.equal(formatTimestamp(iso, "Europe/Berlin"), "2026-12-10 15:23 GMT+1");
+    assert.equal(formatTimestamp(iso, "America/New_York"), "2026-12-10 09:23 EST");
+    assert.equal(
+      formatTimestamp("2026-12-31T23:30:00.000Z", "Asia/Tokyo"),
+      "2027-01-01 08:30 GMT+9",
+    );
+    assert.equal(formatTimestamp(""), "(unknown)");
+  });
+
+  test("puts the last modified date first in the details", () => {
+    const details = formatTicketDetails({ ...ticket, updated: "2026-12-10T14:23:45.123Z" }, "UTC");
+    assert.ok(details.startsWith("Last modified: 2026-12-10 14:23 UTC\n\nDescription:"));
+  });
 
   test("formats a related ticket without a relation phrase", () => {
     assert.equal(

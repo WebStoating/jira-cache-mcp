@@ -25,6 +25,8 @@ export interface Ticket {
   /** Plain-text description, converted from Atlassian Document Format. */
   readonly description: string;
   readonly labels: readonly string[];
+  /** When the ticket was last modified (Jira's `updated` field), as an ISO 8601 UTC string; `""` if unknown. */
+  readonly updated: string;
   /** Linked tickets (Jira issue links), in the order Jira returns them. */
   readonly related: readonly RelatedTicket[];
 }
@@ -66,6 +68,7 @@ export const TICKET_FIELDS = [
   "description",
   "labels",
   "issuelinks",
+  "updated",
 ];
 
 function nameOf(value: unknown): string {
@@ -104,6 +107,19 @@ export function toRelatedTicket(link: unknown): RelatedTicket | undefined {
   };
 }
 
+/**
+ * Converts a Jira timestamp to ISO 8601 UTC; `""` if missing or invalid.
+ * Accepts a `Date` (jira.js parses fields such as `updated` into `Date`s) or
+ * a raw string such as `2026-12-10T14:23:45.123+0000`.
+ */
+export function toIsoTimestamp(value: unknown): string {
+  let date: Date;
+  if (value instanceof Date) date = value;
+  else if (typeof value === "string" && value) date = new Date(value);
+  else return "";
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
 /** Builds a `Ticket` from a raw Jira issue. */
 export function toTicket(issue: {
   key?: string;
@@ -121,6 +137,7 @@ export function toTicket(issue: {
     summary: typeof fields.summary === "string" ? fields.summary : "",
     description: adfToText(fields.description),
     labels,
+    updated: toIsoTimestamp(fields.updated),
     related: Array.isArray(fields.issuelinks)
       ? fields.issuelinks.flatMap((link) => toRelatedTicket(link) ?? [])
       : [],
