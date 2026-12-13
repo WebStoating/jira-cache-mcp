@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { run } from "./cli.ts";
+import { run } from "@stricli/core";
+import { app } from "./app.ts";
 import { loadEnv } from "./env.ts";
-import { consoleIo } from "./io.ts";
 
 loadEnv();
-process.exitCode = run(process.argv.slice(2), consoleIo);
+await run(app, process.argv.slice(2), { process });

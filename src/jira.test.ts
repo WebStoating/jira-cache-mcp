@@ -24,6 +24,6 @@ test("rejects invalid keys", () => {
     "PROJ-12a",
     "PR OJ-1",
   ]) {
-    assert.equal(parseIssueKey(input), undefined, input);
+    assert.throws(() => parseIssueKey(input), /not a valid Jira ticket ID/, input);
   }
 });

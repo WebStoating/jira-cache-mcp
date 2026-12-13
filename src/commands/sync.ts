@@ -1,6 +1,9 @@
-import type { Io } from "../io.ts";
+import { buildCommand, type CommandContext } from "@stricli/core";
 
-export function sync(io: Io): number {
-  io.out("sync: not implemented yet (test message)");
-  return 0;
-}
+export const syncCommand = buildCommand({
+  func(this: CommandContext) {
+    this.process.stdout.write("sync: not implemented yet (test message)\n");
+  },
+  parameters: {},
+  docs: { brief: "Sync Jira tickets into the local cache" },
+});

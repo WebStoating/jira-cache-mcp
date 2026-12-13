@@ -9,11 +9,18 @@ The entry point is `src/index.ts`.
 
 ## Layout
 
-- `src/index.ts`: entry point; calls `run()` and sets `process.exitCode`.
-- `src/cli.ts`: argument parsing (`node:util` `parseArgs`, no CLI framework) and command dispatch.
-- `src/commands/<name>.ts`: one file per command (`configure`, `sync`, `query`). Each takes an `Io` and returns an exit code; don't call `console` or `process.exit` directly, so commands stay testable.
-- `src/io.ts`: the `Io` output interface and its console implementation.
-- `src/jira.ts`: Jira helpers, such as `parseIssueKey` (validates and uppercases ticket IDs like `PROJ-123`).
+- `src/index.ts`: entry point; loads `.env`, then runs the Stricli app with `process`.
+- `src/app.ts`: the [Stricli](https://bloomberg.github.io/stricli/) application and its route map (`@stricli/core`).
+- `src/commands/<name>.ts`: one Stricli command per file (`configure`, `sync`, `query`), built with `buildCommand`.
+- `src/jira.ts`: Jira helpers, such as `parseIssueKey` (validates and uppercases ticket IDs like `PROJ-123`; throws on invalid input so it works as a Stricli `parse` function).
+
+## CLI rules
+
+- Use Stricli for all argument parsing, help and errors. Do not write a custom argument parser or dispatcher.
+- Add a command by creating `src/commands/<name>.ts` with `buildCommand` and registering it in the route map in `src/app.ts`.
+- Define positional arguments and flags in the command's `parameters` and validate them with `parse` functions, not inside `func`.
+- In command functions, write output through `this.process.stdout` / `this.process.stderr` (the Stricli context). Don't call `console` or `process.exit`; return or throw an `Error` instead. This keeps commands testable.
+- Test commands end to end with `run(app, argv, { process: fakeProcess })`, as in `src/app.test.ts`. Stricli sets `process.exitCode` (see `ExitCode`; argument errors are negative codes, not 1).
 - `src/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
 
 ## Environment variables

@@ -15,8 +15,8 @@ test("entry point runs a command and exits 0", () => {
   assert.match(result.stdout, /PROJ-1/);
 });
 
-test("entry point exits 1 on errors", () => {
+test("entry point exits non-zero on errors", () => {
   const result = cli("query", "bad");
-  assert.equal(result.status, 1);
+  assert.notEqual(result.status, 0);
   assert.match(result.stderr, /not a valid Jira ticket ID/);
 });

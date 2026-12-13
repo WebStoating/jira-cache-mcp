@@ -1,21 +1,21 @@
-import type { Io } from "../io.ts";
+import { buildCommand, type CommandContext } from "@stricli/core";
 import { parseIssueKey } from "../jira.ts";
 
-export function query(args: string[], io: Io): number {
-  const [id, ...extra] = args;
-  if (id === undefined) {
-    io.err("query: missing Jira ticket ID (for example: query PROJ-123)");
-    return 1;
-  }
-  if (extra.length > 0) {
-    io.err(`query: expected one ticket ID, got ${args.length}`);
-    return 1;
-  }
-  const key = parseIssueKey(id);
-  if (key === undefined) {
-    io.err(`query: "${id}" is not a valid Jira ticket ID (expected a key like PROJ-123)`);
-    return 1;
-  }
-  io.out(`query: would look up ${key} (test message)`);
-  return 0;
-}
+export const queryCommand = buildCommand({
+  func(this: CommandContext, _flags: {}, id: string) {
+    this.process.stdout.write(`query: would look up ${id} (test message)\n`);
+  },
+  parameters: {
+    positional: {
+      kind: "tuple",
+      parameters: [
+        {
+          placeholder: "id",
+          brief: "Jira ticket ID, for example PROJ-123",
+          parse: parseIssueKey,
+        },
+      ],
+    },
+  },
+  docs: { brief: "Show a cached ticket by its Jira ticket ID" },
+});
