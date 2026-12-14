@@ -29,6 +29,17 @@ export interface Ticket {
   readonly updated: string;
   /** Linked tickets (Jira issue links), in the order Jira returns them. */
   readonly related: readonly RelatedTicket[];
+  /** All comments, oldest first. */
+  readonly comments: readonly TicketComment[];
+}
+
+export interface TicketComment {
+  /** The author's display name; `""` if unknown. */
+  readonly author: string;
+  /** Plain-text body, converted from Atlassian Document Format. */
+  readonly body: string;
+  /** When the comment was created, as an ISO 8601 UTC string; `""` if unknown. */
+  readonly created: string;
 }
 
 export type LinkDirection = "inbound" | "outbound";
@@ -46,7 +57,11 @@ export interface RelatedTicket {
   readonly direction: LinkDirection;
   /** The relation as Jira words it from this ticket's side, such as `blocks` or `is blocked by`. */
   readonly relation: string;
+  /** `jira` for a Jira issue link; `ai` when AI found it in the description or comments. */
+  readonly source: RelatedTicketSource;
 }
+
+export type RelatedTicketSource = "jira" | "ai";
 
 export interface SearchOptions {
   readonly jql: string;
@@ -70,6 +85,7 @@ export const TICKET_FIELDS = [
   "labels",
   "issuelinks",
   "updated",
+  "comment",
 ];
 
 function nameOf(value: unknown): string {
@@ -105,6 +121,7 @@ export function toRelatedTicket(link: unknown): RelatedTicket | undefined {
     type: str(type?.name),
     direction,
     relation: str(direction === "outbound" ? type?.outward : type?.inward),
+    source: "jira",
   };
 }
 
@@ -119,6 +136,26 @@ export function toIsoTimestamp(value: unknown): string {
   else if (typeof value === "string" && value) date = new Date(value);
   else return "";
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+/** Reads one Jira comment. */
+export function toTicketComment(comment: unknown): TicketComment {
+  const entry = record(comment);
+  return {
+    author: str(record(entry?.author)?.displayName),
+    body: adfToText(entry?.body),
+    created: toIsoTimestamp(entry?.created),
+  };
+}
+
+/**
+ * How many comments the ticket has, from the `comment` field of a search
+ * result. The search embeds only some of them when there are many.
+ */
+export function commentTotal(fields: Record<string, unknown> | undefined): number {
+  const comment = record(fields?.comment);
+  const embedded = Array.isArray(comment?.comments) ? comment.comments.length : 0;
+  return typeof comment?.total === "number" ? Math.max(comment.total, embedded) : embedded;
 }
 
 /** Builds a `Ticket` from a raw Jira issue. */
@@ -142,6 +179,10 @@ export function toTicket(issue: {
     related: Array.isArray(fields.issuelinks)
       ? fields.issuelinks.flatMap((link) => toRelatedTicket(link) ?? [])
       : [],
+    comments: (() => {
+      const comment = record(fields.comment);
+      return Array.isArray(comment?.comments) ? comment.comments.map(toTicketComment) : [];
+    })(),
   };
 }
 
@@ -167,6 +208,22 @@ export function createJiraClient(profile: Profile): JiraClient {
     auth: { type: "basic", email: profile.email, apiToken: profile.token },
   });
 
+  /** Fetches all of a ticket's comments, oldest first, following the pages. */
+  async function getAllComments(issueIdOrKey: string): Promise<TicketComment[]> {
+    const comments: TicketComment[] = [];
+    for (;;) {
+      const page = await jira.issueComments.getComments({
+        issueIdOrKey,
+        startAt: comments.length,
+        maxResults: MAX_PAGE_SIZE,
+        orderBy: "created",
+      });
+      const batch = page.comments ?? [];
+      comments.push(...batch.map(toTicketComment));
+      if (batch.length === 0 || comments.length >= (page.total ?? 0)) return comments;
+    }
+  }
+
   return {
     async searchIssues({ jql, limit = Number.POSITIVE_INFINITY }) {
       const tickets: Ticket[] = [];
@@ -179,7 +236,12 @@ export function createJiraClient(profile: Profile): JiraClient {
           nextPageToken,
         });
         for (const issue of page.issues ?? []) {
-          tickets.push(toTicket(issue));
+          const ticket = toTicket(issue);
+          // The search embeds only some comments; fetch the rest when there are more.
+          const missing = commentTotal(issue.fields) > ticket.comments.length;
+          tickets.push(
+            missing ? { ...ticket, comments: await getAllComments(ticket.key) } : ticket,
+          );
         }
         nextPageToken = page.nextPageToken ?? undefined;
       } while (nextPageToken && tickets.length < limit);

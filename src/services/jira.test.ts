@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import {
   createJiraClient,
+  commentTotal,
   describeJiraError,
   jqlUpdatedSince,
   TICKET_FIELDS,
@@ -72,10 +73,51 @@ describe("toTicket", () => {
       labels: ["auth", "web"],
       updated: "2026-12-10T14:23:45.123Z",
       related: [
-        { key: "PROJ-7", type: "Blocks", direction: "outbound", relation: "blocks" },
-        { key: "PROJ-3", type: "Blocks", direction: "inbound", relation: "is blocked by" },
+        {
+          key: "PROJ-7",
+          type: "Blocks",
+          direction: "outbound",
+          relation: "blocks",
+          source: "jira",
+        },
+        {
+          key: "PROJ-3",
+          type: "Blocks",
+          direction: "inbound",
+          relation: "is blocked by",
+          source: "jira",
+        },
       ],
+      comments: [],
     });
+  });
+
+  test("reads embedded comments", () => {
+    const ticket = toTicket({
+      key: "A-1",
+      fields: {
+        comment: {
+          comments: [
+            {
+              id: "1",
+              author: { displayName: "Alice" },
+              body: {
+                type: "doc",
+                version: 1,
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Looks good" }] }],
+              },
+              created: "2026-12-10T14:23:45.123+0000",
+            },
+            null,
+          ],
+          total: 2,
+        },
+      },
+    });
+    assert.deepEqual(ticket.comments, [
+      { author: "Alice", body: "Looks good", created: "2026-12-10T14:23:45.123Z" },
+      { author: "", body: "", created: "" },
+    ]);
   });
 
   test("skips malformed issue links", () => {
@@ -86,7 +128,7 @@ describe("toTicket", () => {
       },
     });
     assert.deepEqual(ticket.related, [
-      { key: "B-2", type: "", direction: "inbound", relation: "" },
+      { key: "B-2", type: "", direction: "inbound", relation: "", source: "jira" },
     ]);
   });
 
@@ -100,8 +142,22 @@ describe("toTicket", () => {
       labels: [],
       updated: "",
       related: [],
+      comments: [],
     });
   });
+});
+
+const adf = (text: string) => ({
+  type: "doc",
+  version: 1,
+  content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+});
+
+const comment = (n: number) => ({
+  id: String(n),
+  author: { accountId: "a", displayName: `User ${n}` },
+  body: adf(`Comment ${n}`),
+  created: `2026-12-1${n % 10}T10:00:00.000+0000`,
 });
 
 const page = (keys: string[], nextPageToken?: string) => ({
@@ -155,6 +211,7 @@ describe("createJiraClient", () => {
         labels: [],
         updated: "2026-12-10T14:23:45.123Z",
         related: [],
+        comments: [],
       },
     ]);
     const [request] = requests;
@@ -198,6 +255,50 @@ describe("createJiraClient", () => {
     }
   });
 
+  test("uses comments embedded in the search result", async () => {
+    const result = page(["A-1"]);
+    Object.assign(result.issues[0]!.fields, {
+      comment: { comments: [comment(1)], maxResults: 1, total: 1, startAt: 0 },
+    });
+    pages.push(result);
+
+    const [ticket] = await createJiraClient(profile).searchIssues({ jql: "x", limit: 1 });
+
+    assert.deepEqual(ticket?.comments, [
+      { author: "User 1", body: "Comment 1", created: "2026-12-11T10:00:00.000Z" },
+    ]);
+    assert.equal(requests.length, 1);
+  });
+
+  test("fetches all comments when the search embeds only some", async () => {
+    const result = page(["A-1"]);
+    Object.assign(result.issues[0]!.fields, {
+      comment: { comments: [comment(1)], maxResults: 1, total: 3, startAt: 0 },
+    });
+    pages.push(
+      result,
+      { startAt: 0, maxResults: 2, total: 3, comments: [comment(1), comment(2)] },
+      { startAt: 2, maxResults: 2, total: 3, comments: [comment(3)] },
+    );
+
+    const [ticket] = await createJiraClient(profile).searchIssues({ jql: "x", limit: 1 });
+
+    assert.deepEqual(
+      ticket?.comments.map((c) => [c.author, c.body, c.created]),
+      [
+        ["User 1", "Comment 1", "2026-12-11T10:00:00.000Z"],
+        ["User 2", "Comment 2", "2026-12-12T10:00:00.000Z"],
+        ["User 3", "Comment 3", "2026-12-13T10:00:00.000Z"],
+      ],
+    );
+    assert.equal(requests.length, 3);
+    const [first, second] = requests.slice(1).map((r) => new URL(r.url));
+    assert.equal(first!.pathname, "/rest/api/3/issue/A-1/comment");
+    assert.equal(first!.searchParams.get("startAt"), "0");
+    assert.equal(first!.searchParams.get("orderBy"), "created");
+    assert.equal(second!.searchParams.get("startAt"), "2");
+  });
+
   test("stops on the last page", async () => {
     pages.push(page(["A-1"]));
     const issues = await createJiraClient(profile).searchIssues({ jql: "x", limit: 50 });
@@ -220,6 +321,13 @@ describe("createJiraClient", () => {
       );
     assert.match(describeJiraError(error, profile), /rejected the email or API token.*configure/);
   });
+});
+
+test("commentTotal reads the total, or counts embedded comments", () => {
+  assert.equal(commentTotal({ comment: { comments: [{}], total: 5 } }), 5);
+  assert.equal(commentTotal({ comment: { comments: [{}, {}] } }), 2);
+  assert.equal(commentTotal({}), 0);
+  assert.equal(commentTotal(undefined), 0);
 });
 
 describe("jqlUpdatedSince", () => {

@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { ExitCode } from "@stricli/core";
-import type { JiraClientFactory, SearchOptions, Ticket } from "../services/jira.ts";
+import type { RelatedTicketExtractor } from "../services/ai.ts";
+import type { JiraClientFactory, RelatedTicket, SearchOptions, Ticket } from "../services/jira.ts";
 import { loadProfiles, saveProfiles } from "../services/profiles.ts";
 import { runCli, tempDir } from "../services/test-support.ts";
 import {
+  formatComment,
   formatRelatedTicket,
   formatTicketDetails,
   formatTicketHeader,
   formatTimestamp,
+  MAX_COMMENT_LENGTH,
   MAX_DESCRIPTION_LENGTH,
 } from "./sync.ts";
 import { DEFAULT_SYNC_JQL, type Profile } from "../services/validation.ts";
@@ -51,9 +54,35 @@ describe("sync", () => {
       labels: ["auth", "web"],
       updated: "2026-12-10T14:23:45.123Z",
       related: [
-        { key: "PROJ-7", type: "Blocks", direction: "outbound", relation: "blocks" },
-        { key: "PROJ-3", type: "Blocks", direction: "inbound", relation: "is blocked by" },
-        { key: "OPS-12", type: "Relates", direction: "outbound", relation: "relates to" },
+        {
+          key: "PROJ-7",
+          type: "Blocks",
+          direction: "outbound",
+          relation: "blocks",
+          source: "jira",
+        },
+        {
+          key: "PROJ-3",
+          type: "Blocks",
+          direction: "inbound",
+          relation: "is blocked by",
+          source: "jira",
+        },
+        {
+          key: "OPS-12",
+          type: "Relates",
+          direction: "outbound",
+          relation: "relates to",
+          source: "jira",
+        },
+      ],
+      comments: [
+        {
+          author: "Alice",
+          body: "Reproduced on Safari 18.\nNot on Chrome.",
+          created: "2026-12-10T15:00:00.000Z",
+        },
+        { author: "", body: "", created: "" },
       ],
     },
     {
@@ -65,6 +94,7 @@ describe("sync", () => {
       labels: [],
       updated: "",
       related: [],
+      comments: [],
     },
   ];
 
@@ -77,8 +107,11 @@ describe("sync", () => {
   });
   afterEach(() => cleanup());
 
-  const sync = (argv: string[], jira = fakeJira(async () => issues)) =>
-    runCli(["sync", ...argv], { profilesPath, createJiraClient: jira });
+  const sync = (
+    argv: string[],
+    jira = fakeJira(async () => issues),
+    relatedTicketExtractor?: RelatedTicketExtractor,
+  ) => runCli(["sync", ...argv], { profilesPath, createJiraClient: jira, relatedTicketExtractor });
 
   test("uses the default profile and JQL, and fetches all tickets", async () => {
     const result = await sync([]);
@@ -196,13 +229,21 @@ describe("sync", () => {
             "- PROJ-3 · Blocks · inbound (is blocked by)",
             "- OPS-12 · Relates · outbound (relates to)",
           ].join("\n"),
+          [
+            "Comments (2):",
+            `- Alice · ${formatTimestamp("2026-12-10T15:00:00.000Z")}`,
+            "  Reproduced on Safari 18.",
+            "  Not on Chrome.",
+            "- (unknown author) · (unknown)",
+            "  (empty)",
+          ].join("\n"),
         ].join("\n\n"),
       ),
     );
     assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
     assert.ok(
       result.output.includes(
-        "Last modified: (unknown)\n\nDescription:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)",
+        "Last modified: (unknown)\n\nDescription:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)\n\nComments: (none)",
       ),
     );
   });
@@ -261,6 +302,62 @@ describe("sync", () => {
     assert.match(result.output.join("\n"), /connection reset/);
   });
 
+  test("says AI extraction is off when OPENAI_API_KEY is not set", async () => {
+    const result = await sync([]);
+    assert.match(result.output.join("\n"), /OPENAI_API_KEY is not set/);
+  });
+
+  test("adds related tickets found by AI and logs them", async () => {
+    const found: RelatedTicket = {
+      key: "PROJ-9",
+      type: "Relates",
+      direction: "outbound",
+      relation: "relates to",
+      source: "ai",
+    };
+    const seen: string[] = [];
+    const extractor: RelatedTicketExtractor = {
+      model: "test-model",
+      extract: async (ticket) => {
+        seen.push(ticket.key);
+        return ticket.key === "PROJ-1" ? [found] : [];
+      },
+    };
+
+    const result = await sync([], undefined, extractor);
+
+    assert.equal(result.exitCode, ExitCode.Success);
+    assert.deepEqual(seen.toSorted(), ["PROJ-1", "PROJ-2"]);
+    const output = result.output.join("\n");
+    assert.match(output, /Extracting related tickets .* with AI \(test-model\)/);
+    assert.ok(
+      result.output.includes(
+        "AI found in PROJ-1: PROJ-9 · Relates · outbound (relates to) · found by AI",
+      ),
+    );
+    assert.match(output, /AI found 1 related ticket in 2 tickets/);
+    assert.match(
+      output,
+      /- OPS-12 · Relates · outbound \(relates to\)\n- PROJ-9 · Relates · outbound \(relates to\) · found by AI/,
+    );
+  });
+
+  test("reports an AI failure for one ticket and keeps going", async () => {
+    const extractor: RelatedTicketExtractor = {
+      model: "test-model",
+      extract: async (ticket) => {
+        if (ticket.key === "PROJ-1") throw new Error("rate limited");
+        return [];
+      },
+    };
+
+    const result = await sync([], undefined, extractor);
+
+    assert.equal(result.exitCode, ExitCode.Success);
+    assert.match(result.output.join("\n"), /AI extraction failed for PROJ-1: rate limited/);
+    assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
+  });
+
   test("rejects invalid flag values", async () => {
     for (const argv of [
       ["--profile", "bad name"],
@@ -285,6 +382,7 @@ describe("ticket formatting", () => {
     labels: [],
     updated: "",
     related: [],
+    comments: [],
   };
 
   test("formats the last modified date in the given time zone", () => {
@@ -304,15 +402,44 @@ describe("ticket formatting", () => {
     assert.ok(details.startsWith("Last modified: 2026-12-10 14:23 UTC\n\nDescription:"));
   });
 
+  test("marks related tickets found by AI", () => {
+    assert.equal(
+      formatRelatedTicket({
+        key: "B-2",
+        type: "Relates",
+        direction: "outbound",
+        relation: "relates to",
+        source: "ai",
+      }),
+      "- B-2 · Relates · outbound (relates to) · found by AI",
+    );
+  });
+
   test("formats a related ticket without a relation phrase", () => {
     assert.equal(
-      formatRelatedTicket({ key: "B-2", type: "", direction: "inbound", relation: "" }),
+      formatRelatedTicket({
+        key: "B-2",
+        type: "",
+        direction: "inbound",
+        relation: "",
+        source: "jira",
+      }),
       "- B-2 · - · inbound",
     );
   });
 
   test("shows '-' for a missing type or status", () => {
     assert.equal(formatTicketHeader(ticket), "A-1 · - · - · Title");
+  });
+
+  test("cuts long comments", () => {
+    const text = formatComment({
+      author: "A",
+      body: "y".repeat(MAX_COMMENT_LENGTH + 10),
+      created: "",
+    });
+    assert.ok(text.includes(`  ${"y".repeat(MAX_COMMENT_LENGTH)}…`));
+    assert.ok(!text.includes("y".repeat(MAX_COMMENT_LENGTH + 1)));
   });
 
   test("cuts long descriptions", () => {

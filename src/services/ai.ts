@@ -1,0 +1,127 @@
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateText, type LanguageModel, Output } from "ai";
+import { z } from "zod";
+import type { RelatedTicket, Ticket } from "./jira.ts";
+import { parseIssueKey } from "./validation.ts";
+
+/** Model used when `OPENAI_MODEL` is not set. */
+export const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
+
+/** Most characters of description and comments sent to the model per ticket. */
+export const MAX_AI_INPUT_LENGTH = 20_000;
+
+/** Finds related tickets mentioned in a ticket's description and comments. Tests replace it with a fake. */
+export interface RelatedTicketExtractor {
+  /** The model ID, for messages. */
+  readonly model: string;
+  /**
+   * Returns tickets the text mentions, with `source: "ai"`. Leaves out the
+   * ticket itself and tickets already in `ticket.related`.
+   */
+  extract(ticket: Ticket): Promise<RelatedTicket[]>;
+}
+
+const ExtractionSchema = z.object({
+  relatedTickets: z.array(
+    z.object({
+      key: z.string().describe("Jira ticket ID of the other ticket, such as PROJ-123"),
+      type: z
+        .string()
+        .describe(
+          'Jira link type name that fits best: "Blocks", "Duplicate", "Cloners" or "Relates"; use "Relates" when unsure',
+        ),
+      direction: z
+        .enum(["inbound", "outbound"])
+        .describe(
+          'Direction from the current ticket\'s side: "outbound" when the current ticket is the subject (it blocks, duplicates, clones or relates to the other ticket), "inbound" when the other ticket is the subject (the current ticket is blocked by, duplicated by or cloned by it)',
+        ),
+      relation: z
+        .string()
+        .describe(
+          'The relation worded from the current ticket\'s side, such as "blocks", "is blocked by", "duplicates", "relates to"',
+        ),
+    }),
+  ),
+});
+
+const SYSTEM_PROMPT = `You extract references to other Jira tickets from a Jira ticket's description and comments.
+Return every other ticket the text mentions by ID (such as PROJ-123), once each, with how it relates to the current ticket.
+Only return ticket IDs that appear in the text. Never return the current ticket's own ID. Return an empty list when the text mentions no other ticket.`;
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}…`;
+}
+
+/** The text sent to the model: the description and the comments, oldest first. */
+export function ticketText(ticket: Ticket): string {
+  const parts: string[] = [];
+  if (ticket.description) parts.push(`Description:\n${ticket.description}`);
+  for (const comment of ticket.comments) {
+    if (!comment.body) continue;
+    parts.push(
+      `Comment by ${comment.author || "unknown"} (${comment.created || "unknown date"}):\n${comment.body}`,
+    );
+  }
+  return truncate(parts.join("\n\n"), MAX_AI_INPUT_LENGTH);
+}
+
+function validKey(key: string): string | undefined {
+  try {
+    return parseIssueKey(key);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Creates an extractor that asks `model` (an AI SDK language model) for related tickets. */
+export function createRelatedTicketExtractor(
+  model: LanguageModel,
+  modelId: string,
+): RelatedTicketExtractor {
+  return {
+    model: modelId,
+    async extract(ticket) {
+      const text = ticketText(ticket);
+      if (!text) return [];
+
+      const { output } = await generateText({
+        model,
+        output: Output.object({ schema: ExtractionSchema }),
+        system: SYSTEM_PROMPT,
+        prompt: `Current ticket: ${ticket.key} (${ticket.type || "unknown type"}): ${ticket.summary}\n\n${text}`,
+      });
+
+      // Models sometimes repeat tickets, invent malformed IDs or list the ticket itself.
+      const seen = new Set([ticket.key, ...ticket.related.map((r) => r.key)]);
+      const found: RelatedTicket[] = [];
+      for (const item of output.relatedTickets) {
+        const key = validKey(item.key);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        found.push({
+          key,
+          type: item.type.trim(),
+          direction: item.direction,
+          relation: item.relation.trim(),
+          source: "ai",
+        });
+      }
+      return found;
+    },
+  };
+}
+
+/**
+ * Builds the extractor from environment variables, or returns `undefined`
+ * when `OPENAI_API_KEY` is not set. `OPENAI_MODEL` picks the model (default
+ * `DEFAULT_OPENAI_MODEL`) and `OPENAI_BASE_URL` an OpenAI-compatible endpoint.
+ */
+export function relatedTicketExtractorFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): RelatedTicketExtractor | undefined {
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!apiKey) return undefined;
+  const modelId = env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
+  const openai = createOpenAI({ apiKey, baseURL: env.OPENAI_BASE_URL?.trim() || undefined });
+  return createRelatedTicketExtractor(openai(modelId), modelId);
+}

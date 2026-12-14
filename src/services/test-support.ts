@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ExitCode, run } from "@stricli/core";
 import { app } from "../app.ts";
 import type { AppContext, Prompts } from "../context.ts";
+import type { RelatedTicketExtractor } from "./ai.ts";
 import type { JiraClientFactory } from "./jira.ts";
 
 /** Answer that makes a fake prompt behave as if the user pressed Ctrl+C. */
@@ -85,7 +86,12 @@ export function tempDir(): { dir: string; cleanup: () => void } {
 /** Runs the CLI app in-process with fake streams, prompts and profiles path. */
 export async function runCli(
   argv: string[],
-  options: { answers?: Answer[]; profilesPath?: string; createJiraClient?: JiraClientFactory } = {},
+  options: {
+    answers?: Answer[];
+    profilesPath?: string;
+    createJiraClient?: JiraClientFactory;
+    relatedTicketExtractor?: RelatedTicketExtractor;
+  } = {},
 ) {
   let stdout = "";
   let stderr = "";
@@ -103,6 +109,7 @@ export async function runCli(
       (() => {
         throw new Error("Tests must pass createJiraClient to talk to Jira");
       }),
+    relatedTicketExtractor: options.relatedTicketExtractor,
   };
   await run(app, argv, { ...context, forCommand: () => context });
   return {

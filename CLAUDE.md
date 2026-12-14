@@ -11,7 +11,7 @@ The entry point is `src/index.ts`.
 
 - `src/index.ts`: entry point; loads `.env`, then runs the Stricli app with the real context.
 - `src/app.ts`: the [Stricli](https://bloomberg.github.io/stricli/) application and its route map (`@stricli/core`).
-- `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions), `profilesPath` and `createJiraClient`. `buildContext()` builds the real one.
+- `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions), `profilesPath`, `createJiraClient` and `relatedTicketExtractor`. `buildContext()` builds the real one.
 - `src/commands/<name>.ts`: one Stricli command per file (`configure`, `sync`, `query`), built with `buildCommand`.
 - `src/services/`: the app's domain modules (validation, Jira access, profiles) and the test helpers.
 - `src/common/`: generic helpers with no knowledge of commands or services (`adf.ts`, `env.ts`). Modules here must not import from `services/` or `commands/`.
@@ -19,7 +19,8 @@ The entry point is `src/index.ts`.
 Import direction: `commands/` → `services/` → `common/`. Tests sit next to the module they test.
 
 - `src/services/validation.ts`: all input validation. `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws, so it works as a Stricli `parse` function) and the Zod schemas for profiles and the profiles file. `promptValidator()` turns a schema into a clack `validate` function.
-- `src/services/jira.ts`: the only module that imports [jira.js](https://github.com/MrRefactoring/jira.js) (v6, Jira Cloud REST API v3). Wraps it behind the small `JiraClient` interface (`searchIssues`, returning `Ticket`s), plus `toTicket` and `describeJiraError` (turns jira.js errors into actionable messages). Searches request only `TICKET_FIELDS`; add a field there and in `Ticket`/`toTicket` to use it. Related tickets come from the `issuelinks` field (`toRelatedTicket`): `outwardIssue` means the link is `outbound` from this ticket (wording from `type.outward`), `inwardIssue` means `inbound` (wording from `type.inward`).
+- `src/services/jira.ts`: the only module that imports [jira.js](https://github.com/MrRefactoring/jira.js) (v6, Jira Cloud REST API v3). Wraps it behind the small `JiraClient` interface (`searchIssues`, returning `Ticket`s), plus `toTicket` and `describeJiraError` (turns jira.js errors into actionable messages). Searches request only `TICKET_FIELDS`; add a field there and in `Ticket`/`toTicket` to use it. Related tickets come from the `issuelinks` field (`toRelatedTicket`): `outwardIssue` means the link is `outbound` from this ticket (wording from `type.outward`), `inwardIssue` means `inbound` (wording from `type.inward`). Comments come from the `comment` field (`toTicketComment`); the search embeds only some when a ticket has many, so `searchIssues` fetches all of them with `issueComments.getComments` when `commentTotal` is larger than what was embedded.
+- `src/services/ai.ts`: the only module that imports the [Vercel AI SDK](https://ai-sdk.dev) (`ai`, `@ai-sdk/openai`). `RelatedTicketExtractor` finds tickets mentioned in a ticket's description and comments (`generateText` with `Output.object` and a Zod schema) and returns them as `RelatedTicket`s with `source: "ai"`, leaving out the ticket itself, known links, repeats and invalid IDs. `relatedTicketExtractorFromEnv()` builds it from the environment, or returns `undefined` when `OPENAI_API_KEY` is not set.
 - `src/common/adf.ts`: `adfToText()` converts Atlassian Document Format (rich-text fields such as `description` in REST API v3) to plain text.
 - `src/services/profiles.ts`: reads and writes the profiles file (`loadProfiles`, `saveProfiles`, `upsertProfile`).
 - `src/common/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
@@ -50,6 +51,13 @@ Import direction: `commands/` → `services/` → `common/`. Tests sit next to t
 - Command tests pass a fake `createJiraClient` to `runCli`. `src/services/jira.test.ts` tests the real jira.js client by stubbing `globalThis.fetch`. Tests never call a real Jira.
 - Pass Jira errors through `describeJiraError` and report them with `prompts.cancel` + `this.process.exitCode = 1`.
 
+## AI
+
+- Commands reach the model only through `this.relatedTicketExtractor`, never by importing `ai` or `@ai-sdk/openai` directly. It is `undefined` when AI is not configured: say so with `prompts.log.warn` and carry on without AI.
+- `sync` sends up to `AI_CONCURRENCY` tickets at a time, logs every ticket AI finds (`AI found in …`) as it goes, and adds them after the Jira issue links. `formatRelatedTicket` marks them "found by AI". An AI error for one ticket is reported with `prompts.log.warn` and doesn't fail the sync.
+- Tests never call a real model. Command tests pass a fake `relatedTicketExtractor` to `runCli`. `src/services/ai.test.ts` tests the extractor with `MockLanguageModelV4` from `ai/test`, and the OpenAI wiring by stubbing `globalThis.fetch`.
+- The `ai` package's install script is approved in `pnpm-workspace.yaml`. It links the version-matched `ai-sdk` skill into `.claude/skills/ai-sdk` (git-ignored). Write AI SDK code from that skill and the bundled docs in `node_modules/ai/docs/`, not from memory: the API changes between versions.
+
 ## Configuration file
 
 Jira connection profiles live in `~/.jira-cache-mcp/profiles.yaml`, written by `configure`:
@@ -75,9 +83,11 @@ Configuration comes from environment variables, optionally loaded from a `.env` 
 - `.env` is git-ignored and must never be committed.
 - `.env.sample` is the committed template. When adding a new variable, add it to `.env.sample` with a placeholder value and a comment.
 
-| Variable         | Purpose        |
-| ---------------- | -------------- |
-| `OPENAI_API_KEY` | OpenAI API key |
+| Variable          | Purpose                                                                          |
+| ----------------- | -------------------------------------------------------------------------------- |
+| `OPENAI_API_KEY`  | OpenAI API key. Without it, `sync` doesn't use AI to find related tickets.       |
+| `OPENAI_MODEL`    | Model that finds related tickets (default `gpt-6-luna`, `DEFAULT_OPENAI_MODEL`). |
+| `OPENAI_BASE_URL` | Optional OpenAI-compatible endpoint (default `https://api.openai.com/v1`).       |
 
 ## Toolchain
 
