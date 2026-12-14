@@ -1,6 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import type { AppContext } from "../context.ts";
-import { loadProfiles, saveProfiles, upsertProfile } from "../profiles.ts";
+import { loadProfiles, saveProfiles, upsertProfile } from "../services/profiles.ts";
 import {
   ApiTokenSchema,
   DEFAULT_PROFILE_NAME,
@@ -8,7 +8,7 @@ import {
   ProfileNameSchema,
   promptValidator,
   SiteUrlSchema,
-} from "../validation.ts";
+} from "../services/validation.ts";
 
 export const API_TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
 

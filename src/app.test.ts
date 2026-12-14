@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ExitCode } from "@stricli/core";
-import { runCli } from "./test-support.ts";
+import { runCli } from "./services/test-support.ts";
 
 const cli = (...argv: string[]) => runCli(argv);
 

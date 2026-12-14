@@ -1,7 +1,7 @@
 import * as clack from "@clack/prompts";
 import type { CommandContext, StricliProcess } from "@stricli/core";
-import { createJiraClient, type JiraClientFactory } from "./jira.ts";
-import { defaultProfilesPath } from "./profiles.ts";
+import { createJiraClient, type JiraClientFactory } from "./services/jira.ts";
+import { defaultProfilesPath } from "./services/profiles.ts";
 
 /** The clack functions commands use; tests replace them with fakes. */
 export type Prompts = Pick<

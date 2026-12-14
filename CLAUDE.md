@@ -13,12 +13,17 @@ The entry point is `src/index.ts`.
 - `src/app.ts`: the [Stricli](https://bloomberg.github.io/stricli/) application and its route map (`@stricli/core`).
 - `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions), `profilesPath` and `createJiraClient`. `buildContext()` builds the real one.
 - `src/commands/<name>.ts`: one Stricli command per file (`configure`, `sync`, `query`), built with `buildCommand`.
-- `src/validation.ts`: all input validation. `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws, so it works as a Stricli `parse` function) and the Zod schemas for profiles and the profiles file. `promptValidator()` turns a schema into a clack `validate` function.
-- `src/jira.ts`: the only module that imports [jira.js](https://github.com/MrRefactoring/jira.js) (v6, Jira Cloud REST API v3). Wraps it behind the small `JiraClient` interface (`searchIssues`, returning `Ticket`s), plus `toTicket` and `describeJiraError` (turns jira.js errors into actionable messages). Searches request only `TICKET_FIELDS`; add a field there and in `Ticket`/`toTicket` to use it. Related tickets come from the `issuelinks` field (`toRelatedTicket`): `outwardIssue` means the link is `outbound` from this ticket (wording from `type.outward`), `inwardIssue` means `inbound` (wording from `type.inward`).
-- `src/adf.ts`: `adfToText()` converts Atlassian Document Format (rich-text fields such as `description` in REST API v3) to plain text.
-- `src/profiles.ts`: reads and writes the profiles file (`loadProfiles`, `saveProfiles`, `upsertProfile`).
-- `src/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
-- `src/test-support.ts`: test helpers (`runCli`, `fakePrompts`, `tempDir`). Not part of the build.
+- `src/services/`: the app's domain modules (validation, Jira access, profiles) and the test helpers.
+- `src/common/`: generic helpers with no knowledge of commands or services (`adf.ts`, `env.ts`). Modules here must not import from `services/` or `commands/`.
+
+Import direction: `commands/` → `services/` → `common/`. Tests sit next to the module they test.
+
+- `src/services/validation.ts`: all input validation. `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws, so it works as a Stricli `parse` function) and the Zod schemas for profiles and the profiles file. `promptValidator()` turns a schema into a clack `validate` function.
+- `src/services/jira.ts`: the only module that imports [jira.js](https://github.com/MrRefactoring/jira.js) (v6, Jira Cloud REST API v3). Wraps it behind the small `JiraClient` interface (`searchIssues`, returning `Ticket`s), plus `toTicket` and `describeJiraError` (turns jira.js errors into actionable messages). Searches request only `TICKET_FIELDS`; add a field there and in `Ticket`/`toTicket` to use it. Related tickets come from the `issuelinks` field (`toRelatedTicket`): `outwardIssue` means the link is `outbound` from this ticket (wording from `type.outward`), `inwardIssue` means `inbound` (wording from `type.inward`).
+- `src/common/adf.ts`: `adfToText()` converts Atlassian Document Format (rich-text fields such as `description` in REST API v3) to plain text.
+- `src/services/profiles.ts`: reads and writes the profiles file (`loadProfiles`, `saveProfiles`, `upsertProfile`).
+- `src/common/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
+- `src/services/test-support.ts`: test helpers (`runCli`, `fakePrompts`, `tempDir`). Excluded from the build in `tsconfig.build.json`.
 
 ## CLI rules
 
@@ -26,22 +31,22 @@ The entry point is `src/index.ts`.
 - Add a command by creating `src/commands/<name>.ts` with `buildCommand` and registering it in the route map in `src/app.ts`.
 - Define positional arguments and flags in the command's `parameters` and validate them with `parse` functions, not inside `func`.
 - In command functions, write output through `this.process.stdout` / `this.process.stderr` (the Stricli context). Don't call `console` or `process.exit`; return or throw an `Error` instead. This keeps commands testable.
-- Test commands end to end with `runCli(argv, { answers, profilesPath })` from `src/test-support.ts`. Stricli sets `process.exitCode` (see `ExitCode`; argument errors are negative codes, not 1) and catches errors thrown by commands, so check `exitCode`/`stderr` rather than expecting a rejection.
+- Test commands end to end with `runCli(argv, { answers, profilesPath })` from `src/services/test-support.ts`. Stricli sets `process.exitCode` (see `ExitCode`; argument errors are negative codes, not 1) and catches errors thrown by commands, so check `exitCode`/`stderr` rather than expecting a rejection.
 
 ## Interactive prompts (TUI)
 
 - Use [@clack/prompts](https://bomb.sh/docs/clack/packages/prompts/) for all interactive input and TUI output. Don't add other prompt libraries.
 - Commands call clack through `this.prompts`, never by importing `@clack/prompts` directly, so tests can swap in `fakePrompts`. If a command needs another clack function, add it to the `Prompts` type in `src/context.ts` and to `fakePrompts`.
-- Validate prompt input with the Zod schemas from `src/validation.ts` via `promptValidator(schema)`, then parse the answer with the same schema.
+- Validate prompt input with the Zod schemas from `src/services/validation.ts` via `promptValidator(schema)`, then parse the answer with the same schema.
 - Handle Ctrl+C: check every answer with `prompts.isCancel`, call `prompts.cancel(...)`, save nothing, and set `this.process.exitCode` to 130.
 
 ## Jira access
 
-- Commands reach Jira only through `this.createJiraClient(profile)`, never by importing `jira.js` directly. Add new Jira operations to the `JiraClient` interface in `src/jira.ts`.
+- Commands reach Jira only through `this.createJiraClient(profile)`, never by importing `jira.js` directly. Add new Jira operations to the `JiraClient` interface in `src/services/jira.ts`.
 - Profiles use basic auth (email + API token), so the client is the Jira Cloud one (`createCloudClient`).
 - Search uses `GET /rest/api/3/search/jql` (`issueSearch.searchIssues`) with `nextPageToken` paging. Jira rejects unbounded JQL, so always send a bounded query (see `DEFAULT_SYNC_JQL`).
-- jira.js validates responses with Zod and converts some fields: timestamps such as `updated` and `created` arrive as `Date` objects, not strings. Handle both (see `toIsoTimestamp`), and include such fields in the stubbed `fetch` responses in `src/jira.test.ts` so the conversion is tested.
-- Command tests pass a fake `createJiraClient` to `runCli`. `src/jira.test.ts` tests the real jira.js client by stubbing `globalThis.fetch`. Tests never call a real Jira.
+- jira.js validates responses with Zod and converts some fields: timestamps such as `updated` and `created` arrive as `Date` objects, not strings. Handle both (see `toIsoTimestamp`), and include such fields in the stubbed `fetch` responses in `src/services/jira.test.ts` so the conversion is tested.
+- Command tests pass a fake `createJiraClient` to `runCli`. `src/services/jira.test.ts` tests the real jira.js client by stubbing `globalThis.fetch`. Tests never call a real Jira.
 - Pass Jira errors through `describeJiraError` and report them with `prompts.cancel` + `this.process.exitCode = 1`.
 
 ## Configuration file

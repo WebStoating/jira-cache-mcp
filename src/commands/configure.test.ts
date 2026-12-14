@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { ExitCode } from "@stricli/core";
 import { parse } from "yaml";
-import { loadProfiles, saveProfiles } from "../profiles.ts";
-import { type Answer, CANCEL, runCli, tempDir } from "../test-support.ts";
+import { loadProfiles, saveProfiles } from "../services/profiles.ts";
+import { type Answer, CANCEL, runCli, tempDir } from "../services/test-support.ts";
 import { API_TOKEN_URL, CANCELLED_EXIT_CODE } from "./configure.ts";
 
 describe("configure", () => {

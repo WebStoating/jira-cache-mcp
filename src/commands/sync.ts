@@ -1,7 +1,7 @@
 import { buildCommand } from "@stricli/core";
 import type { AppContext } from "../context.ts";
-import { describeJiraError, type RelatedTicket, type Ticket } from "../jira.ts";
-import { loadProfiles } from "../profiles.ts";
+import { describeJiraError, type RelatedTicket, type Ticket } from "../services/jira.ts";
+import { loadProfiles } from "../services/profiles.ts";
 import {
   DEFAULT_PROFILE_NAME,
   DEFAULT_SYNC_JQL,
@@ -10,7 +10,7 @@ import {
   parseJql,
   parseLimit,
   parseProfileName,
-} from "../validation.ts";
+} from "../services/validation.ts";
 
 interface SyncFlags {
   readonly profile: string;

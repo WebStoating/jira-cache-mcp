@@ -1,5 +1,5 @@
 import { buildCommand, type CommandContext } from "@stricli/core";
-import { parseIssueKey } from "../validation.ts";
+import { parseIssueKey } from "../services/validation.ts";
 
 export const queryCommand = buildCommand({
   func(this: CommandContext, _flags: {}, id: string) {

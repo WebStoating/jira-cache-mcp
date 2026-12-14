@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExitCode, run } from "@stricli/core";
-import { app } from "./app.ts";
-import type { AppContext, Prompts } from "./context.ts";
+import { app } from "../app.ts";
+import type { AppContext, Prompts } from "../context.ts";
 import type { JiraClientFactory } from "./jira.ts";
 
 /** Answer that makes a fake prompt behave as if the user pressed Ctrl+C. */

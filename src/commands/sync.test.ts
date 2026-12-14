@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { ExitCode } from "@stricli/core";
-import type { JiraClientFactory, SearchOptions, Ticket } from "../jira.ts";
-import { saveProfiles } from "../profiles.ts";
-import { runCli, tempDir } from "../test-support.ts";
+import type { JiraClientFactory, SearchOptions, Ticket } from "../services/jira.ts";
+import { saveProfiles } from "../services/profiles.ts";
+import { runCli, tempDir } from "../services/test-support.ts";
 import {
   formatRelatedTicket,
   formatTicketDetails,
@@ -12,7 +12,7 @@ import {
   formatTimestamp,
   MAX_DESCRIPTION_LENGTH,
 } from "./sync.ts";
-import { DEFAULT_SYNC_JQL, DEFAULT_SYNC_LIMIT, type Profile } from "../validation.ts";
+import { DEFAULT_SYNC_JQL, DEFAULT_SYNC_LIMIT, type Profile } from "../services/validation.ts";
 
 const work: Profile = {
   name: "work",

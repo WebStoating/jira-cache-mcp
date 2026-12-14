@@ -7,7 +7,7 @@ import {
   isNotFoundError,
   isRateLimitError,
 } from "jira.js";
-import { adfToText } from "./adf.ts";
+import { adfToText } from "../common/adf.ts";
 import type { Profile } from "./validation.ts";
 
 /** Largest page the Jira search endpoint returns. */
