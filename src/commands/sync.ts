@@ -1,11 +1,16 @@
 import { buildCommand } from "@stricli/core";
 import type { AppContext } from "../context.ts";
-import { describeJiraError, type RelatedTicket, type Ticket } from "../services/jira.ts";
-import { loadProfiles } from "../services/profiles.ts";
+import {
+  describeJiraError,
+  jqlUpdatedSince,
+  type RelatedTicket,
+  type Ticket,
+} from "../services/jira.ts";
+import { loadProfiles, saveProfiles, upsertProfile } from "../services/profiles.ts";
 import {
   DEFAULT_PROFILE_NAME,
   DEFAULT_SYNC_JQL,
-  DEFAULT_SYNC_LIMIT,
+  DEFAULT_SYNC_ORDER,
   MAX_SYNC_LIMIT,
   parseJql,
   parseLimit,
@@ -14,8 +19,13 @@ import {
 
 interface SyncFlags {
   readonly profile: string;
-  readonly jql: string;
-  readonly limit: number;
+  /**
+   * Custom JQL. It takes priority: it runs exactly as given, ignoring and
+   * keeping the last sync time. `undefined` means the default query.
+   */
+  readonly jql?: string;
+  /** `undefined` fetches every ticket; with the default query, that also saves the sync time. */
+  readonly limit?: number;
 }
 
 /** Longest description `sync` prints; longer ones are cut and marked with "…". */
@@ -95,23 +105,54 @@ async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
     return;
   }
 
+  // --jql runs as given. Otherwise the last sync time, when there is one,
+  // replaces the default 180-day window, so Jira scans only recent changes.
+  const lastSyncedAt = flags.jql === undefined ? profile.lastSyncedAt : undefined;
+  const startedAt = new Date();
+  const jql =
+    flags.jql ??
+    (lastSyncedAt
+      ? jqlUpdatedSince(DEFAULT_SYNC_ORDER, lastSyncedAt, startedAt)
+      : DEFAULT_SYNC_JQL);
+  if (lastSyncedAt) {
+    prompts.log.info(
+      `Fetching tickets updated after the last sync (${formatTimestamp(lastSyncedAt)})`,
+    );
+  }
+
   const spin = prompts.spinner();
   spin.start(`Fetching tickets from ${profile.url} (profile "${profile.name}")`);
   let tickets: Ticket[];
   try {
-    tickets = await this.createJiraClient(profile).searchIssues({
-      jql: flags.jql,
-      limit: flags.limit,
-    });
+    tickets = await this.createJiraClient(profile).searchIssues({ jql, limit: flags.limit });
   } catch (error) {
     spin.error("Fetching tickets failed");
     fail(describeJiraError(error, profile));
     return;
   }
+  if (lastSyncedAt) {
+    // JQL matches whole minutes; drop tickets not updated after the exact sync time.
+    tickets = tickets.filter((ticket) => !ticket.updated || ticket.updated > lastSyncedAt);
+  }
   spin.stop(`Fetched ${tickets.length} ticket${tickets.length === 1 ? "" : "s"}`);
 
+  // Only a full run of the default query covers everything the next sync skips.
+  if (flags.limit === undefined && flags.jql === undefined) {
+    // Re-read the file so changes made while fetching are kept.
+    const file = await loadProfiles(this.profilesPath);
+    const current = file.profiles.find((p) => p.name === profile.name);
+    if (current) {
+      await saveProfiles(
+        this.profilesPath,
+        upsertProfile(file, { ...current, lastSyncedAt: startedAt.toISOString() }),
+      );
+    }
+  }
+
   if (tickets.length === 0) {
-    prompts.log.warn(`No tickets match: ${flags.jql}`);
+    prompts.log.warn(
+      lastSyncedAt ? "No tickets were updated since the last sync" : `No tickets match: ${jql}`,
+    );
   }
   for (const ticket of tickets) {
     prompts.log.step(formatTicketHeader(ticket));
@@ -133,20 +174,20 @@ export const syncCommand = buildCommand({
       jql: {
         kind: "parsed",
         parse: parseJql,
-        brief: "JQL query that selects the tickets",
-        default: DEFAULT_SYNC_JQL,
+        brief: `JQL query that selects the tickets; used as given, ignoring the last sync time (default: ${DEFAULT_SYNC_JQL}, or tickets updated since the last sync)`,
+        optional: true,
       },
       limit: {
         kind: "parsed",
         parse: parseLimit,
-        brief: `Maximum number of tickets to fetch (1-${MAX_SYNC_LIMIT})`,
-        default: String(DEFAULT_SYNC_LIMIT),
+        brief: `Maximum number of tickets to fetch (1-${MAX_SYNC_LIMIT}); omit it to fetch all and save the sync time`,
+        optional: true,
       },
     },
   },
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its last modified date, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound).",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its last modified date, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound).\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.",
   },
 });

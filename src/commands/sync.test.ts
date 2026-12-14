@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { ExitCode } from "@stricli/core";
 import type { JiraClientFactory, SearchOptions, Ticket } from "../services/jira.ts";
-import { saveProfiles } from "../services/profiles.ts";
+import { loadProfiles, saveProfiles } from "../services/profiles.ts";
 import { runCli, tempDir } from "../services/test-support.ts";
 import {
   formatRelatedTicket,
@@ -12,7 +12,7 @@ import {
   formatTimestamp,
   MAX_DESCRIPTION_LENGTH,
 } from "./sync.ts";
-import { DEFAULT_SYNC_JQL, DEFAULT_SYNC_LIMIT, type Profile } from "../services/validation.ts";
+import { DEFAULT_SYNC_JQL, type Profile } from "../services/validation.ts";
 
 const work: Profile = {
   name: "work",
@@ -80,13 +80,102 @@ describe("sync", () => {
   const sync = (argv: string[], jira = fakeJira(async () => issues)) =>
     runCli(["sync", ...argv], { profilesPath, createJiraClient: jira });
 
-  test("uses the default profile, default JQL and limit", async () => {
+  test("uses the default profile and JQL, and fetches all tickets", async () => {
     const result = await sync([]);
 
     assert.equal(result.exitCode, ExitCode.Success);
     assert.deepEqual(calls, [
-      { profile: personal, options: { jql: DEFAULT_SYNC_JQL, limit: DEFAULT_SYNC_LIMIT } },
+      { profile: personal, options: { jql: DEFAULT_SYNC_JQL, limit: undefined } },
     ]);
+  });
+
+  test("saves when a full sync started to the profile", async () => {
+    const before = new Date().toISOString();
+    const result = await sync([]);
+    const after = new Date().toISOString();
+
+    assert.equal(result.exitCode, ExitCode.Success);
+    const [saved, other] = (await loadProfiles(profilesPath)).profiles;
+    assert.ok(saved?.lastSyncedAt, "lastSyncedAt is saved");
+    assert.ok(saved.lastSyncedAt >= before && saved.lastSyncedAt <= after);
+    assert.deepEqual(
+      { ...saved, lastSyncedAt: undefined },
+      { ...personal, lastSyncedAt: undefined },
+    );
+    assert.deepEqual(other, work);
+  });
+
+  test("does not save the sync time when --limit is given", async () => {
+    await sync(["--limit", "5"]);
+    assert.deepEqual((await loadProfiles(profilesPath)).profiles, [personal, work]);
+  });
+
+  test("does not save the sync time when fetching fails", async () => {
+    await sync(
+      [],
+      fakeJira(async () => {
+        throw new Error("connection reset");
+      }),
+    );
+    assert.deepEqual((await loadProfiles(profilesPath)).profiles, [personal, work]);
+  });
+
+  test("after a sync, fetches only tickets updated after the last sync time", async () => {
+    const lastSyncedAt = "2026-12-10T14:00:00.000Z";
+    await saveProfiles(profilesPath, { profiles: [{ ...personal, lastSyncedAt }, work] });
+    const tickets = [
+      { ...issues[1]!, key: "NEW-1", updated: "2026-12-10T14:00:30.000Z" },
+      { ...issues[1]!, key: "OLD-1", updated: "2026-12-10T13:59:59.000Z" },
+      { ...issues[1]!, key: "SAME-1", updated: lastSyncedAt },
+    ];
+
+    const result = await sync(
+      [],
+      fakeJira(async () => tickets),
+    );
+
+    assert.equal(result.exitCode, ExitCode.Success);
+    assert.match(calls[0]!.options.jql, /^updated >= -\d+m ORDER BY updated DESC$/);
+    const output = result.output.join("\n");
+    assert.match(output, /Fetched 1 ticket\b/);
+    assert.match(output, /NEW-1/);
+    assert.doesNotMatch(output, /OLD-1|SAME-1/);
+    const saved = (await loadProfiles(profilesPath)).profiles[0]!;
+    assert.ok(saved.lastSyncedAt! > lastSyncedAt, "lastSyncedAt moves forward");
+  });
+
+  test("--jql takes priority: runs as given and ignores and keeps the last sync time", async () => {
+    const lastSyncedAt = "2026-12-10T14:00:00.000Z";
+    const profiles = [{ ...personal, lastSyncedAt }, work];
+    await saveProfiles(profilesPath, { profiles });
+    const old = { ...issues[1]!, key: "OLD-1", updated: "2026-01-01T00:00:00.000Z" };
+
+    const result = await sync(
+      ["--jql", "project = X ORDER BY key"],
+      fakeJira(async () => [old]),
+    );
+
+    assert.equal(result.exitCode, ExitCode.Success);
+    assert.deepEqual(calls[0]!.options, { jql: "project = X ORDER BY key", limit: undefined });
+    assert.match(result.output.join("\n"), /OLD-1/);
+    assert.doesNotMatch(result.output.join("\n"), /last sync/);
+    assert.deepEqual((await loadProfiles(profilesPath)).profiles, profiles);
+  });
+
+  test("does not save the sync time for a custom --jql without a profile sync time", async () => {
+    await sync(["--jql", "project = X"]);
+    assert.deepEqual((await loadProfiles(profilesPath)).profiles, [personal, work]);
+  });
+
+  test("says so when nothing changed since the last sync", async () => {
+    await saveProfiles(profilesPath, {
+      profiles: [{ ...personal, lastSyncedAt: "2026-12-10T14:00:00.000Z" }],
+    });
+    const result = await sync(
+      [],
+      fakeJira(async () => []),
+    );
+    assert.match(result.output.join("\n"), /No tickets were updated since the last sync/);
   });
 
   test("shows ID, type, status and summary, then description, labels and related tickets", async () => {

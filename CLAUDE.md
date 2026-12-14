@@ -44,7 +44,8 @@ Import direction: `commands/` → `services/` → `common/`. Tests sit next to t
 
 - Commands reach Jira only through `this.createJiraClient(profile)`, never by importing `jira.js` directly. Add new Jira operations to the `JiraClient` interface in `src/services/jira.ts`.
 - Profiles use basic auth (email + API token), so the client is the Jira Cloud one (`createCloudClient`).
-- Search uses `GET /rest/api/3/search/jql` (`issueSearch.searchIssues`) with `nextPageToken` paging. Jira rejects unbounded JQL, so always send a bounded query (see `DEFAULT_SYNC_JQL`).
+- Search uses `GET /rest/api/3/search/jql` (`issueSearch.searchIssues`) with `nextPageToken` paging. Jira rejects unbounded JQL, so always send a bounded query (see `DEFAULT_SYNC_JQL`). `limit: undefined` fetches every page.
+- Incremental sync narrows the JQL with `jqlUpdatedSince`. The 180-day window of `DEFAULT_SYNC_JQL` is replaced by the last sync time, so the query is the condition plus `DEFAULT_SYNC_ORDER`. A custom `--jql` is never changed. `jqlUpdatedSince` adds a relative `updated >= -Nm` condition before any `ORDER BY`. Don't use absolute JQL dates: Jira reads them in the Jira user's time zone and compares whole minutes. The condition includes a spare minute, so `sync` then filters by `Ticket.updated > lastSyncedAt` for the exact cut-off.
 - jira.js validates responses with Zod and converts some fields: timestamps such as `updated` and `created` arrive as `Date` objects, not strings. Handle both (see `toIsoTimestamp`), and include such fields in the stubbed `fetch` responses in `src/services/jira.test.ts` so the conversion is tested.
 - Command tests pass a fake `createJiraClient` to `runCli`. `src/services/jira.test.ts` tests the real jira.js client by stubbing `globalThis.fetch`. Tests never call a real Jira.
 - Pass Jira errors through `describeJiraError` and report them with `prompts.cancel` + `this.process.exitCode = 1`.
@@ -59,7 +60,10 @@ profiles:
     url: https://yourcompany.atlassian.net # Jira site URL (normalized by SiteUrlSchema)
     email: me@example.com # Jira email for basic auth
     token: <api-token> # from https://id.atlassian.com/manage-profile/security/api-tokens
+    lastSyncedAt: 2026-12-10T14:00:00.000Z # optional; written by `sync`
 ```
+
+- `lastSyncedAt` is written by `sync` after a full sync (no `--limit`, no `--jql`) succeeds: the time the sync started, as ISO 8601 UTC. When it is set, `sync` without `--jql` fetches only tickets updated after it, also with `--limit` (a limited run never saves it). `--jql` has the highest priority: it runs exactly as given, and `lastSyncedAt` is neither used nor changed. `configure` keeps it while the site URL stays the same and drops it when the URL changes.
 
 - The file is validated with `ProfilesFileSchema` (Zod) both when it is read and before it is written. An invalid file is reported, never overwritten.
 - It holds API tokens: the directory is created with mode `0700` and the file with `0600`, and the file is written atomically (temp file + rename). Never log or print tokens.

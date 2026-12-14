@@ -50,7 +50,8 @@ export interface RelatedTicket {
 
 export interface SearchOptions {
   readonly jql: string;
-  readonly limit: number;
+  /** Maximum number of tickets; `undefined` fetches every matching ticket. */
+  readonly limit: number | undefined;
 }
 
 /** The Jira operations the CLI uses. Tests replace it with a fake. */
@@ -144,6 +145,21 @@ export function toTicket(issue: {
   };
 }
 
+/**
+ * Narrows `jql` to tickets updated at or after `since` (an ISO timestamp),
+ * keeping any `ORDER BY` clause at the end. JQL compares minutes only, and
+ * absolute dates are read in the Jira user's time zone, so this uses a
+ * relative condition (`updated >= -Nm`) rounded to include a spare minute.
+ * Filter the results by `Ticket.updated` for an exact cut-off.
+ */
+export function jqlUpdatedSince(jql: string, since: string, now: Date): string {
+  const minutes = Math.max(1, Math.ceil((now.getTime() - Date.parse(since)) / 60_000) + 1);
+  const orderBy = /\border\s+by\b/i.exec(jql);
+  const where = (orderBy ? jql.slice(0, orderBy.index) : jql).trim();
+  const order = orderBy ? ` ${jql.slice(orderBy.index).trim()}` : "";
+  return `${where ? `(${where}) AND ` : ""}updated >= -${minutes}m${order}`;
+}
+
 /** Creates a Jira Cloud client that authenticates with the profile's email and API token. */
 export function createJiraClient(profile: Profile): JiraClient {
   const jira = createCloudClient({
@@ -152,7 +168,7 @@ export function createJiraClient(profile: Profile): JiraClient {
   });
 
   return {
-    async searchIssues({ jql, limit }) {
+    async searchIssues({ jql, limit = Number.POSITIVE_INFINITY }) {
       const tickets: Ticket[] = [];
       let nextPageToken: string | undefined;
       do {

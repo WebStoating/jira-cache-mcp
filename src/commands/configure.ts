@@ -83,7 +83,12 @@ async function configure(this: AppContext): Promise<void> {
     );
     const token = existing && !tokenInput ? existing.token : ApiTokenSchema.parse(tokenInput);
 
-    await saveProfiles(profilesPath, upsertProfile(file, { name, url, email, token }));
+    // The last sync time belongs to the site; a different site needs a full sync.
+    const lastSyncedAt = existing?.url === url ? existing.lastSyncedAt : undefined;
+    await saveProfiles(
+      profilesPath,
+      upsertProfile(file, { name, url, email, token, ...(lastSyncedAt && { lastSyncedAt }) }),
+    );
     prompts.outro(`Saved profile "${name}" to ${profilesPath}`);
   } catch (error) {
     if (error instanceof Cancelled) {

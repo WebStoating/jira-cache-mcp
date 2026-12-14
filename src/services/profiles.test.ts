@@ -66,6 +66,10 @@ describe("profiles", () => {
       "profiles:\n  - {name: a, url: acme.atlassian.net, email: nope, token: t}\n",
     ],
     [
+      "an invalid last sync time",
+      "profiles:\n  - {name: a, url: acme.atlassian.net, email: a@b.co, token: t, lastSyncedAt: yesterday}\n",
+    ],
+    [
       "duplicate profile names",
       "profiles:\n  - {name: a, url: acme.atlassian.net, email: a@b.co, token: t}\n  - {name: a, url: acme.atlassian.net, email: c@d.co, token: u}\n",
     ],

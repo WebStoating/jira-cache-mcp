@@ -17,10 +17,17 @@ export function parseIssueKey(input: string): string {
 
 export const DEFAULT_PROFILE_NAME = "default";
 
-/** Default JQL for `sync`. Jira requires a bounded query, so it limits to recent tickets. */
-export const DEFAULT_SYNC_JQL = "updated >= -30d ORDER BY updated DESC";
+/** Sort order of the default `sync` query. */
+export const DEFAULT_SYNC_ORDER = "ORDER BY updated DESC";
 
-export const DEFAULT_SYNC_LIMIT = 50;
+/**
+ * Default JQL for `sync` when the profile has no last sync time. Jira
+ * requires a bounded query, so it limits to recently updated tickets. After a
+ * sync, `sync` replaces the 180-day window with the last sync time.
+ */
+export const DEFAULT_SYNC_JQL = `updated >= -180d ${DEFAULT_SYNC_ORDER}`;
+
+/** Largest `--limit` accepted by `sync`. Without `--limit`, `sync` fetches every matching ticket. */
 export const MAX_SYNC_LIMIT = 1000;
 
 export const ProfileNameSchema = z
@@ -79,6 +86,11 @@ export const ProfileSchema = z.object({
   url: SiteUrlSchema,
   email: EmailSchema,
   token: ApiTokenSchema,
+  /**
+   * When the last full `sync` (one without `--limit`) started, as an ISO 8601
+   * UTC timestamp. The next `sync` fetches only tickets updated after it.
+   */
+  lastSyncedAt: z.iso.datetime().optional(),
 });
 
 export type Profile = z.infer<typeof ProfileSchema>;

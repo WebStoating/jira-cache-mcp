@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import {
   createJiraClient,
   describeJiraError,
+  jqlUpdatedSince,
   TICKET_FIELDS,
   toIsoTimestamp,
   toTicket,
@@ -183,6 +184,20 @@ describe("createJiraClient", () => {
     assert.equal(new URL(requests[1]!.url).searchParams.get("maxResults"), "1");
   });
 
+  test("fetches every page when there is no limit", async () => {
+    pages.push(page(["A-1"], "token-2"), page(["A-2"], "token-3"), page(["A-3"]));
+    const issues = await createJiraClient(profile).searchIssues({ jql: "x", limit: undefined });
+
+    assert.deepEqual(
+      issues.map((i) => i.key),
+      ["A-1", "A-2", "A-3"],
+    );
+    assert.equal(requests.length, 3);
+    for (const request of requests) {
+      assert.equal(new URL(request.url).searchParams.get("maxResults"), "100");
+    }
+  });
+
   test("stops on the last page", async () => {
     pages.push(page(["A-1"]));
     const issues = await createJiraClient(profile).searchIssues({ jql: "x", limit: 50 });
@@ -204,6 +219,32 @@ describe("createJiraClient", () => {
         (e: unknown) => e,
       );
     assert.match(describeJiraError(error, profile), /rejected the email or API token.*configure/);
+  });
+});
+
+describe("jqlUpdatedSince", () => {
+  const now = new Date("2026-12-10T15:00:00.000Z");
+
+  test("adds a relative updated condition with a spare minute, before ORDER BY", () => {
+    assert.equal(
+      jqlUpdatedSince("updated >= -180d ORDER BY updated DESC", "2026-12-10T14:00:00.000Z", now),
+      "(updated >= -180d) AND updated >= -61m ORDER BY updated DESC",
+    );
+    assert.equal(
+      jqlUpdatedSince("project = X or project = Y", "2026-12-10T14:58:30.000Z", now),
+      "(project = X or project = Y) AND updated >= -3m",
+    );
+  });
+
+  test("works with a query that is only an ORDER BY clause", () => {
+    assert.equal(
+      jqlUpdatedSince("order by key", "2026-12-10T14:59:00.000Z", now),
+      "updated >= -2m order by key",
+    );
+  });
+
+  test("uses at least one minute when the sync time is in the future", () => {
+    assert.equal(jqlUpdatedSince("x", "2026-12-10T16:00:00.000Z", now), "(x) AND updated >= -1m");
   });
 });
 

@@ -71,6 +71,25 @@ describe("configure", () => {
     ]);
   });
 
+  test("keeps the last sync time unless the site URL changes", async () => {
+    const lastSyncedAt = "2026-12-10T14:00:00.000Z";
+    const existing = {
+      name: "work",
+      url: "https://acme.atlassian.net",
+      email: "me@work.com",
+      token: "t",
+      lastSyncedAt,
+    };
+    await saveProfiles(profilesPath, { profiles: [existing] });
+
+    await configure("work", true, "acme.atlassian.net", "new@work.com", "");
+    assert.equal((await loadProfiles(profilesPath)).profiles[0]?.lastSyncedAt, lastSyncedAt);
+
+    await configure("work", true, "other.atlassian.net", "new@work.com", "");
+    const [updated] = (await loadProfiles(profilesPath)).profiles;
+    assert.ok(updated && !("lastSyncedAt" in updated));
+  });
+
   test("keeps the current token when the token prompt is left empty", async () => {
     await configure("work", "acme.atlassian.net", "old@work.com", "old-token");
     await configure("work", true, "acme.atlassian.net", "new@work.com", "");
