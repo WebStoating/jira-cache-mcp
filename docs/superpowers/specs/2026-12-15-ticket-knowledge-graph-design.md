@@ -1,6 +1,6 @@
 # Ticket knowledge graph — design
 
-Date: 2026-12-15 · Status: approved
+Date: 2026-12-15 · Status: approved (amended after review, see Amendments)
 
 ## Intent
 
@@ -159,3 +159,14 @@ Send tickets in batches with `UNWIND $rows`.
 - Whether `relation` is stored on relationships (see above).
 - pnpm setup for the native dependency (koffi approval in `pnpm-workspace.yaml` if needed).
 - Updating CLAUDE.md (layout, a "Graph" section, env table) and the `sync` docs text.
+
+## Amendments (after the final code review)
+
+- "Missing or empty graph" became "graph without a completed full sync": a full save writes a
+  `(:SyncState)` marker after its last batch, and `sync` ignores `lastSyncedAt` until the marker
+  exists. A `--limit`/`--jql` run or an interrupted full sync no longer leaves the graph incomplete
+  for good.
+- `saveTickets` commits one batch per transaction (Relate caps a commit at 256 MB, about 4.5k
+  tickets with embeddings), not one transaction per run.
+- Embeddings are requested 100 texts at a time, one request at a time, and each text is capped at
+  8000 characters.

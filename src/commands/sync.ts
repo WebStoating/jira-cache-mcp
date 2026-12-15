@@ -220,15 +220,24 @@ async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
     return;
   }
 
+  const graphError = (error: unknown) =>
+    fail(`Could not open the graph for profile "${profile.name}": ${errorMessage(error)}`);
   let graph: TicketGraph;
   try {
     graph = this.openTicketGraph(profile.name);
   } catch (error) {
-    fail(`Could not open the graph for profile "${profile.name}": ${errorMessage(error)}`);
+    graphError(error);
     return;
   }
   try {
-    await syncInto.call(this, flags, profile, graph, fail);
+    let hasFullSync: boolean;
+    try {
+      hasFullSync = await graph.hasFullSync();
+    } catch (error) {
+      graphError(error);
+      return;
+    }
+    await syncInto.call(this, flags, profile, graph, hasFullSync, fail);
   } finally {
     graph.close();
   }
@@ -239,21 +248,22 @@ async function syncInto(
   flags: SyncFlags,
   profile: Profile,
   graph: TicketGraph,
+  hasFullSync: boolean,
   fail: (message: string) => void,
 ): Promise<void> {
   const { prompts } = this;
 
-  // An empty graph (a new or deleted one) needs every ticket, not just recent changes.
-  const graphEmpty = (await graph.ticketCount()) === 0;
-  if (graphEmpty && profile.lastSyncedAt && flags.jql === undefined) {
+  // A graph that never finished a full sync (new, deleted, or interrupted)
+  // needs every ticket, not just recent changes.
+  if (!hasFullSync && profile.lastSyncedAt && flags.jql === undefined) {
     prompts.log.info(
-      `The graph is empty, so the last sync time is ignored and this is a full sync (${graph.path})`,
+      `The graph has no completed full sync, so the last sync time is ignored (${graph.path})`,
     );
   }
 
   // --jql runs as given. Otherwise the last sync time, when there is one,
   // replaces the default 180-day window, so Jira scans only recent changes.
-  const lastSyncedAt = flags.jql === undefined && !graphEmpty ? profile.lastSyncedAt : undefined;
+  const lastSyncedAt = flags.jql === undefined && hasFullSync ? profile.lastSyncedAt : undefined;
   const startedAt = new Date();
   const jql =
     flags.jql ??
@@ -362,6 +372,6 @@ export const syncCommand = buildCommand({
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its assignee, created and last modified dates, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound) and comments (author, date and text, oldest first).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.\nEvery run saves the tickets and their related tickets to the profile's knowledge graph (~/.jira-cache-mcp/<profile>/), with OpenAI embeddings (OPENAI_EMBEDDING_MODEL, default text-embedding-3-small) of each summary and description for vector search. A full sync (no last sync time, no --jql, no --limit) rebuilds the graph from scratch; other runs update and add tickets. When the graph is empty, the last sync time is ignored and the run is a full sync.",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its assignee, created and last modified dates, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound) and comments (author, date and text, oldest first).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.\nEvery run saves the tickets and their related tickets to the profile's knowledge graph (~/.jira-cache-mcp/<profile>/), with OpenAI embeddings (OPENAI_EMBEDDING_MODEL, default text-embedding-3-small) of each summary and description for vector search. A full sync (no last sync time, no --jql, no --limit) rebuilds the graph from scratch; other runs update and add tickets. Until a full sync of the graph has completed, the last sync time is ignored.",
   },
 });

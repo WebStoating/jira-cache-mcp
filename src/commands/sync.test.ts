@@ -405,7 +405,7 @@ describe("sync", () => {
 
     test("an incremental sync only upserts", async () => {
       await withSyncTime();
-      const graph = fakeTicketGraph({ ticketCount: 5 });
+      const graph = fakeTicketGraph({ hasFullSync: true });
       await sync(
         [],
         fakeJira(async () => [{ ...issues[1]!, updated: "2026-12-11T00:00:00.000Z" }]),
@@ -417,15 +417,15 @@ describe("sync", () => {
       assert.equal(graph.saved[0]!.replace, false);
     });
 
-    test("an empty graph forces a full sync", async () => {
+    test("a graph without a completed full sync forces a full sync", async () => {
       await withSyncTime();
-      const graph = fakeTicketGraph({ ticketCount: 0 });
+      const graph = fakeTicketGraph({ hasFullSync: false });
       const result = await sync([], undefined, undefined, { graph });
 
       assert.equal(result.exitCode, ExitCode.Success);
       assert.equal(calls[0]!.options.jql, DEFAULT_SYNC_JQL);
       assert.equal(graph.saved[0]!.replace, true);
-      assert.match(result.output.join("\n"), /graph is empty/);
+      assert.match(result.output.join("\n"), /graph has no completed full sync/);
       const saved = (await loadProfiles(profilesPath)).profiles[0]!;
       assert.ok(saved.lastSyncedAt! > "2026-12-10T14:00:00.000Z");
     });
@@ -435,7 +435,7 @@ describe("sync", () => {
         ["--jql", "project = X"],
         ["--limit", "5"],
       ]) {
-        const graph = fakeTicketGraph({ ticketCount: 0 });
+        const graph = fakeTicketGraph({ hasFullSync: false });
         calls = [];
         await sync(argv, undefined, undefined, { graph });
         assert.equal(graph.saved[0]!.replace, false, argv.join(" "));
@@ -443,10 +443,30 @@ describe("sync", () => {
       assert.equal(calls[0]!.options.jql, DEFAULT_SYNC_JQL);
     });
 
+    test("--limit on an incomplete graph does not claim to be a full sync", async () => {
+      await withSyncTime();
+      const result = await sync(["--limit", "5"], undefined, undefined, {
+        graph: fakeTicketGraph({ hasFullSync: false }),
+      });
+      assert.equal(calls[0]!.options.jql, DEFAULT_SYNC_JQL);
+      assert.doesNotMatch(result.output.join("\n"), /this is a full sync/);
+    });
+
+    test("a graph error on the first query fails cleanly", async () => {
+      await withSyncTime();
+      const graph = fakeTicketGraph({ checkError: new Error("storage locked") });
+      const result = await sync([], undefined, undefined, { graph });
+
+      assert.equal(result.exitCode, 1);
+      assert.equal(calls.length, 0);
+      assert.match(result.output.join("\n"), /graph for profile "default".*storage locked/s);
+      assert.ok(graph.closed());
+    });
+
     test("--jql runs as given even when the graph is empty", async () => {
       await withSyncTime();
       await sync(["--jql", "project = X"], undefined, undefined, {
-        graph: fakeTicketGraph({ ticketCount: 0 }),
+        graph: fakeTicketGraph({ hasFullSync: false }),
       });
       assert.equal(calls[0]!.options.jql, "project = X");
     });

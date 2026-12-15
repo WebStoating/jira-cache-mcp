@@ -17,11 +17,13 @@ export interface GraphTicket {
 export interface TicketGraph {
   /** The database directory, for messages. */
   readonly path: string;
-  /** Number of `Ticket` nodes, placeholders included. */
-  ticketCount(): Promise<number>;
+  /** Whether a full save (`replace: true`) has completed since the graph was created or cleared. */
+  hasFullSync(): Promise<boolean>;
   /**
-   * Upserts tickets and their related-ticket relationships in one
-   * transaction. `replace: true` first deletes every node and relationship.
+   * Upserts tickets and their related-ticket relationships, committing one
+   * batch at a time (Relate caps the size of a commit). `replace: true` first
+   * deletes every node and relationship, and records a completed full sync
+   * after the last batch. A failed batch is rolled back; earlier batches stay.
    */
   saveTickets(tickets: readonly GraphTicket[], options: { replace: boolean }): Promise<void>;
   /** Releases the database. Idempotent. */
@@ -67,6 +69,9 @@ SET t.type = row.type, t.status = row.status, t.summary = row.summary,
     t.embedding = row.embedding`;
 
 const MERGE_PLACEHOLDERS = "UNWIND $keys AS key MERGE (:Ticket {key: key})";
+
+/** Written after a full save completes; deleted with everything else when the next one starts. */
+const MARK_FULL_SYNC = "MERGE (s:SyncState {id: 'graph'}) SET s.fullSyncAt = datetime()";
 
 /** `type` must come from `relationshipType`. */
 const mergeRelationships = (type: string) => `UNWIND $rows AS row
@@ -142,35 +147,39 @@ export function openTicketGraph(path: string): TicketGraph {
     throw error;
   }
 
+  /** Runs one statement in its own transaction. */
+  const commit = async (cypher: string, params?: { [name: string]: ParamValue }) => {
+    conn.begin();
+    try {
+      await conn.queryAsync(cypher, params);
+      conn.commit();
+    } catch (error) {
+      conn.rollback();
+      throw error;
+    }
+  };
+
   return {
     path,
-    async ticketCount() {
-      const result = await conn.queryAsync("MATCH (t:Ticket) RETURN count(t) AS n");
-      return Number(result.single().n);
+    async hasFullSync() {
+      const result = await conn.queryAsync("MATCH (s:SyncState) RETURN count(s) AS n");
+      return Number(result.single().n) > 0;
     },
     async saveTickets(tickets, { replace }) {
-      conn.begin();
-      try {
-        if (replace) await conn.queryAsync("MATCH (n) DETACH DELETE n");
-        for (const rows of batches(tickets.map(ticketRow))) {
-          await conn.queryAsync(UPSERT_TICKETS, { rows });
-        }
-        const keys = [
-          ...new Set(tickets.flatMap(({ ticket }) => ticket.related.map((r) => r.key))),
-        ];
-        for (const batch of batches(keys)) {
-          await conn.queryAsync(MERGE_PLACEHOLDERS, { keys: batch });
-        }
-        for (const [type, rows] of relationshipRows(tickets)) {
-          for (const batch of batches(rows)) {
-            await conn.queryAsync(mergeRelationships(type), { rows: batch });
-          }
-        }
-        conn.commit();
-      } catch (error) {
-        conn.rollback();
-        throw error;
+      if (replace) await commit("MATCH (n) DETACH DELETE n");
+      for (const rows of batches(tickets.map(ticketRow))) {
+        await commit(UPSERT_TICKETS, { rows });
       }
+      const keys = [...new Set(tickets.flatMap(({ ticket }) => ticket.related.map((r) => r.key)))];
+      for (const batch of batches(keys)) {
+        await commit(MERGE_PLACEHOLDERS, { keys: batch });
+      }
+      for (const [type, rows] of relationshipRows(tickets)) {
+        for (const batch of batches(rows)) {
+          await commit(mergeRelationships(type), { rows: batch });
+        }
+      }
+      if (replace) await commit(MARK_FULL_SYNC);
     },
     close() {
       conn.close();

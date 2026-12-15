@@ -6,6 +6,7 @@ import {
   createTicketEmbedder,
   DEFAULT_EMBEDDING_MODEL,
   DEFAULT_OPENAI_MODEL,
+  EMBEDDING_BATCH_SIZE,
   EMBEDDING_DIMENSIONS,
   embeddingText,
   MAX_AI_INPUT_LENGTH,
@@ -195,6 +196,12 @@ describe("embeddingText", () => {
     assert.equal(embeddingText({ ...ticket, summary: " ", description: "" }), "");
   });
 
+  test("stays under the model's 8191-token limit even at one token per character", () => {
+    assert.ok(MAX_EMBEDDING_INPUT_LENGTH <= 8000);
+    const text = embeddingText({ ...ticket, description: "漢".repeat(50_000) });
+    assert.ok(text.length <= 8000);
+  });
+
   test("is cut to MAX_EMBEDDING_INPUT_LENGTH", () => {
     const text = embeddingText({ ...ticket, description: "x".repeat(50_000) });
     assert.ok(text.length <= MAX_EMBEDDING_INPUT_LENGTH);
@@ -225,6 +232,39 @@ describe("createTicketEmbedder", () => {
     assert.equal(model.doEmbedCalls.length, 1);
     assert.deepEqual(model.doEmbedCalls[0]!.values, ["One", "Three"]);
     assert.equal(model.doEmbedCalls[0]!.dimensions, EMBEDDING_DIMENSIONS);
+  });
+
+  test("sends at most EMBEDDING_BATCH_SIZE texts per request, one request at a time", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const model = new MockEmbeddingModelV4({
+      modelId: "embed-test",
+      maxEmbeddingsPerCall: 10_000,
+      supportsParallelCalls: true,
+      doEmbed: async ({ values }) => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        active--;
+        return { embeddings: values.map(() => vector(0.1)), warnings: [] };
+      },
+    });
+    const tickets = Array.from({ length: 250 }, (_, i) => ({
+      ...ticket,
+      summary: `T${i}`,
+      description: "",
+    }));
+
+    const result = await createTicketEmbedder(model, "embed-test").embed(tickets);
+
+    assert.equal(EMBEDDING_BATCH_SIZE, 100);
+    assert.equal(result.length, 250);
+    assert.deepEqual(
+      model.doEmbedCalls.map((call) => call.values.length),
+      [100, 100, 50],
+    );
+    assert.equal(model.doEmbedCalls[2]!.values[0], "T200");
+    assert.equal(maxActive, 1);
   });
 
   test("does not call the model when no ticket has text", async () => {

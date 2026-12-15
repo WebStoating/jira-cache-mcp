@@ -85,12 +85,13 @@ export function tempDir(): { dir: string; cleanup: () => void } {
 }
 
 /**
- * A fake ticket graph that records what is saved. `ticketCount` (default 1,
- * a graph that was synced before) is what the graph reports before saving;
- * `openError` / `saveError` make opening or saving fail.
+ * A fake ticket graph that records what is saved. `hasFullSync` (default
+ * `true`, a graph that was fully synced before) is what the graph reports;
+ * `openError`, `checkError` and `saveError` make opening, `hasFullSync` or
+ * saving fail.
  */
 export function fakeTicketGraph(
-  options: { ticketCount?: number; openError?: Error; saveError?: Error } = {},
+  options: { hasFullSync?: boolean; openError?: Error; checkError?: Error; saveError?: Error } = {},
 ) {
   const saved: { tickets: GraphTicket[]; replace: boolean }[] = [];
   const openedProfiles: string[] = [];
@@ -100,7 +101,10 @@ export function fakeTicketGraph(
     if (options.openError) throw options.openError;
     return {
       path: `/graphs/${profileName}`,
-      ticketCount: async () => options.ticketCount ?? 1,
+      hasFullSync: async () => {
+        if (options.checkError) throw options.checkError;
+        return options.hasFullSync ?? true;
+      },
       saveTickets: async (tickets, { replace }) => {
         if (options.saveError) throw options.saveError;
         saved.push({ tickets: [...tickets], replace });

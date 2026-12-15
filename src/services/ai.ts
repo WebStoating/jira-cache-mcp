@@ -13,8 +13,14 @@ export const EMBEDDING_DIMENSIONS = 1536;
 /** Embedding model used when `OPENAI_EMBEDDING_MODEL` is not set. */
 export const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
 
-/** Most characters embedded per ticket; the model's limit is 8191 tokens. */
-export const MAX_EMBEDDING_INPUT_LENGTH = 16_000;
+/** Most texts sent in one embeddings request; requests are sent one at a time. */
+export const EMBEDDING_BATCH_SIZE = 100;
+
+/**
+ * Most characters embedded per ticket. The model's limit is 8191 tokens, and
+ * some text (CJK, logs, encoded data) uses about one token per character.
+ */
+export const MAX_EMBEDDING_INPUT_LENGTH = 8000;
 
 /** Most characters of description and comments sent to the model per ticket. */
 export const MAX_AI_INPUT_LENGTH = 20_000;
@@ -158,7 +164,18 @@ export function createTicketEmbedder(model: EmbeddingModel, modelId: string): Ti
       const values = texts.filter(Boolean);
       if (values.length === 0) return texts.map(() => null);
 
-      const { embeddings } = await embedMany({ model, values, dimensions: EMBEDDING_DIMENSIONS });
+      // Small batches, sent one at a time, stay under OpenAI's per-request
+      // token limit and rate limits.
+      const embeddings: number[][] = [];
+      for (let i = 0; i < values.length; i += EMBEDDING_BATCH_SIZE) {
+        const result = await embedMany({
+          model,
+          values: values.slice(i, i + EMBEDDING_BATCH_SIZE),
+          dimensions: EMBEDDING_DIMENSIONS,
+          maxParallelCalls: 1,
+        });
+        embeddings.push(...result.embeddings);
+      }
       for (const embedding of embeddings) {
         if (embedding.length !== EMBEDDING_DIMENSIONS) {
           throw new Error(

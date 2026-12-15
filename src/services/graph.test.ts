@@ -128,7 +128,6 @@ describe("openTicketGraph", () => {
         embedding: null,
       },
     ]);
-    assert.equal(await graph!.ticketCount(), 1);
     const rows = read(
       "MATCH (t:Ticket) RETURN t.key AS key, t.status AS status, t.labels AS labels, t.assignee AS assignee, t.created AS created, t.updated AS updated, t.embedding AS embedding",
     );
@@ -186,7 +185,7 @@ describe("openTicketGraph", () => {
         embedding: null,
       },
     ]);
-    assert.equal(await graph!.ticketCount(), 2);
+    assert.deepEqual(read("MATCH (t:Ticket) RETURN count(t) AS n"), [{ n: 2 }]);
     const rows = read("MATCH (t:Ticket {key: 'OTHER-9'}) RETURN properties(t) AS props");
     assert.deepEqual(rows, [{ props: { key: "OTHER-9" } }]);
   });
@@ -197,8 +196,42 @@ describe("openTicketGraph", () => {
       { ticket: ticket("B-1"), embedding: null },
     ]);
     await save([{ ticket: ticket("C-1"), embedding: null }], true);
-    assert.deepEqual(read("MATCH (t) RETURN t.key AS key"), [{ key: "C-1" }]);
+    assert.deepEqual(read("MATCH (t:Ticket) RETURN t.key AS key"), [{ key: "C-1" }]);
     assert.deepEqual(read("MATCH ()-[r]->() RETURN count(r) AS n"), [{ n: 0 }]);
+  });
+
+  test("records a full sync only after a full save completes", async () => {
+    graph = openTicketGraph(path);
+    assert.equal(await graph.hasFullSync(), false);
+    await save([{ ticket: ticket("A-1"), embedding: null }]);
+    assert.equal(await graph.hasFullSync(), false);
+    await save([{ ticket: ticket("A-1"), embedding: null }], true);
+    assert.equal(await graph.hasFullSync(), true);
+    graph.close();
+    graph = openTicketGraph(path);
+    assert.equal(await graph.hasFullSync(), true);
+    assert.deepEqual(read("MATCH (t:Ticket) RETURN count(t) AS n"), [{ n: 1 }]);
+  });
+
+  test("commits in batches: a failed batch keeps earlier batches and no full sync is recorded", async () => {
+    await save([{ ticket: ticket("OLD-1"), embedding: null }], true);
+    const tickets = Array.from({ length: 600 }, (_, i) => ({
+      ticket: ticket(`B-${i}`, i === 550 ? { created: "not-a-date" } : {}),
+      embedding: null,
+    }));
+    await assert.rejects(save(tickets, true));
+    assert.equal(await graph!.hasFullSync(), false);
+    assert.deepEqual(read("MATCH (t:Ticket) RETURN count(t) AS n"), [{ n: 500 }]);
+  });
+
+  test("rolls back a failed batch", async () => {
+    await assert.rejects(
+      save([
+        { ticket: ticket("A-1"), embedding: null },
+        { ticket: ticket("A-2", { updated: "not-a-date" }), embedding: null },
+      ]),
+    );
+    assert.deepEqual(read("MATCH (n) RETURN count(n) AS n"), [{ n: 0 }]);
   });
 
   test("full-text and vector indexes find tickets", async () => {
