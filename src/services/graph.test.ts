@@ -203,6 +203,20 @@ describe("openTicketGraph", () => {
     assert.deepEqual(read("MATCH ()-[r]->() RETURN count(r) AS n"), [{ n: 0 }]);
   });
 
+  test("keywordSearch breaks score ties by newest updated, not by key text", async () => {
+    await save([
+      {
+        ticket: ticket("P-10", { summary: "Same words", updated: "2026-12-01T00:00:00.000Z" }),
+        embedding: null,
+      },
+      {
+        ticket: ticket("P-2", { summary: "Same words", updated: "2026-12-05T00:00:00.000Z" }),
+        embedding: null,
+      },
+    ]);
+    assert.deepEqual(await graph!.keywordSearch("same", {}), ["P-2", "P-10"]);
+  });
+
   test("records a full sync only after a full save completes", async () => {
     graph = openTicketGraph(path);
     assert.equal(await graph.hasFullSync(), false);
@@ -332,6 +346,8 @@ describe("graph queries", () => {
   test("each filter narrows the results, case-insensitively", async () => {
     const cases: [Parameters<TicketGraph["findKeys"]>[0], string[]][] = [
       [{ ids: ["A-1"] }, ["A-1"]],
+      [{ ids: ["a-1"] }, ["A-1"]],
+      [{ relatedTo: ["b-1"] }, ["A-1"]],
       [{ types: ["bug", "story"] }, ["B-1", "A-1"]],
       [{ statuses: ["in progress"] }, ["A-1"]],
       [{ assignees: ["o'brien"] }, ["A-1"]],

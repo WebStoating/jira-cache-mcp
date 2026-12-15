@@ -165,4 +165,32 @@ describe("searchTickets", () => {
     }
     assert.deepEqual(embedded, []);
   });
+
+  test("finds tickets whose text contains search syntax", async () => {
+    const { dir, cleanup: cleanupOwn } = tempDir();
+    const path = join(dir, "syntax");
+    try {
+      const writer = openTicketGraph(path);
+      await writer.saveTickets(
+        [
+          { ticket: ticket("S-1", { summary: "Error foo:bar in config" }), embedding: null },
+          { ticket: ticket("S-2", { summary: "Port the C++ parser" }), embedding: null },
+          { ticket: ticket("S-3", { summary: "Unrelated" }), embedding: null },
+        ],
+        { replace: true },
+      );
+      writer.close();
+      const reader = openTicketGraph(path, { readOnly: true });
+      try {
+        const search = async (text: string) =>
+          keys(await searchTickets(reader, undefined, { text, filters: {} }));
+        assert.deepEqual(await search("foo:bar"), ["S-1"]);
+        assert.deepEqual(await search("C++"), ["S-2"]);
+      } finally {
+        reader.close();
+      }
+    } finally {
+      cleanupOwn();
+    }
+  });
 });

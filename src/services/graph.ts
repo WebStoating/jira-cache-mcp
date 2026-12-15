@@ -16,7 +16,7 @@ export interface GraphTicket {
 /**
  * Narrows which tickets a query returns. Every filter is optional; a list
  * matches any of its values (OR) and different filters must all match (AND).
- * Text values match exactly, ignoring case. Dates are ISO 8601 strings.
+ * Text values and ticket IDs match exactly, ignoring case. Dates are ISO 8601 strings.
  */
 export interface TicketFilters {
   readonly ids?: readonly string[];
@@ -170,7 +170,7 @@ RETURN t.key AS key ORDER BY t.updated IS NULL, t.updated DESC, t.key`;
 
 const KEYWORD_SEARCH = `CALL db.index.fulltext.queryNodes('ticket_text', $text) YIELD node AS t, score
 WHERE ${FILTER_WHERE}
-RETURN t.key AS key ORDER BY score DESC, t.key`;
+RETURN t.key AS key ORDER BY score DESC, t.updated IS NULL, t.updated DESC, t.key`;
 
 const VECTOR_SEARCH = `CALL db.index.vector.queryNodes('ticket_embedding', $k, $embedding) YIELD node AS t, score
 WHERE ${FILTER_WHERE}
@@ -186,14 +186,19 @@ RETURN t.key AS key, t.type AS type, t.status AS status, t.summary AS summary,
   ${relatedProjection("outgoing")} AS outgoing,
   ${relatedProjection("incoming")} AS incoming`;
 
-/** A filter list as a parameter: `null` when empty, lowercased unless `lower` is false. */
-const filterList = (values: readonly string[] | undefined, lower = true) =>
-  values && values.length > 0 ? values.map((v) => (lower ? v.toLowerCase() : v)) : null;
+/**
+ * A filter list as a parameter: `null` when empty. Text values are
+ * lowercased (compared with `toLower`); ticket IDs are uppercased, as stored.
+ */
+const filterList = (values: readonly string[] | undefined, ticketIds = false) =>
+  values && values.length > 0
+    ? values.map((v) => (ticketIds ? v.toUpperCase() : v.toLowerCase()))
+    : null;
 
 function filterParams(filters: TicketFilters): { [key: string]: ParamValue } {
   const list = filterList;
   return {
-    ids: list(filters.ids, false),
+    ids: list(filters.ids, true),
     types: list(filters.types),
     statuses: list(filters.statuses),
     assignees: list(filters.assignees),
@@ -202,7 +207,7 @@ function filterParams(filters: TicketFilters): { [key: string]: ParamValue } {
     createdBefore: filters.createdBefore ?? null,
     updatedAfter: filters.updatedAfter ?? null,
     updatedBefore: filters.updatedBefore ?? null,
-    relatedTo: list(filters.relatedTo, false),
+    relatedTo: list(filters.relatedTo, true),
   };
 }
 

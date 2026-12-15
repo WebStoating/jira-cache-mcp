@@ -124,7 +124,15 @@ describe("parseDateTime", () => {
   });
 
   test("rejects anything else", () => {
-    for (const input of ["", "12/05/2026x", "2026-13-40", "2026-02-30", "yesterday"]) {
+    for (const input of [
+      "",
+      "12/05/2026x",
+      "2026-13-40",
+      "2026-02-30",
+      "2026-02-30T10:00:00Z",
+      "2026-04-31T00:00:00+02:00",
+      "yesterday",
+    ]) {
       assert.throws(() => parseDateTime(input), /YYYY-MM-DD or an ISO 8601 date-time/, input);
     }
   });

@@ -158,21 +158,19 @@ const invalidDate = () => new Error("Date must be YYYY-MM-DD or an ISO 8601 date
  */
 export function parseDateTime(input: string): string {
   const text = input.trim();
-  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (day) {
-    const [year, month, date] = day.slice(1).map(Number) as [number, number, number];
-    const value = new Date(year, month - 1, date);
-    // Reject days that roll over, such as 2026-02-30.
-    if (
-      value.getFullYear() !== year ||
-      value.getMonth() !== month - 1 ||
-      value.getDate() !== date
-    ) {
-      throw invalidDate();
-    }
-    return value.toISOString();
+  const day = /^(\d{4})-(\d{2})-(\d{2})(T.*)?$/.exec(text);
+  if (!day) throw invalidDate();
+  const [year, month, date] = day.slice(1, 4).map(Number) as [number, number, number];
+  // Reject days that don't exist, such as 2026-02-30, instead of rolling over.
+  const calendar = new Date(Date.UTC(year, month - 1, date));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== date
+  ) {
+    throw invalidDate();
   }
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) throw invalidDate();
+  if (!day[4]) return new Date(year, month - 1, date).toISOString();
   const time = Date.parse(text);
   if (Number.isNaN(time)) throw invalidDate();
   return new Date(time).toISOString();
