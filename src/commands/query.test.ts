@@ -172,6 +172,50 @@ describe("query", () => {
     assert.doesNotMatch(result.output.join("\n"), /OPENAI_API_KEY/);
   });
 
+  test("warns and uses keywords only when embedding the text fails", async () => {
+    const embedder: TicketEmbedder = {
+      model: "embed-test",
+      embed: async () => [],
+      embedText: async () => {
+        throw new Error("rate limited");
+      },
+    };
+    const result = await query(["safari"], embedder);
+    assert.equal(result.exitCode, ExitCode.Success);
+    assert.deepEqual(resultHeaders(result.output), ["A-1 · Bug · In Progress · Login fails"]);
+    assert.match(result.output.join("\n"), /keywords only.*rate limited/s);
+  });
+
+  test("joins unquoted words into one search text, and accepts text after --", async () => {
+    const words = await query(["blank", "safari"]);
+    assert.equal(words.exitCode, ExitCode.Success);
+    assert.deepEqual(resultHeaders(words.output), ["A-1 · Bug · In Progress · Login fails"]);
+
+    const dash = await query(["--", "-safari"]);
+    assert.equal(dash.exitCode, ExitCode.Success);
+  });
+
+  test("tells the user to sync first when the graph has no synced tickets", async () => {
+    await saveProfiles(profilesPath, { profiles: [profile, { ...profile, name: "failed" }] });
+    openGraph("failed").close(); // a first sync that failed after opening the graph
+    const result = await query(["--profile", "failed"]);
+
+    assert.equal(result.exitCode, 1);
+    assert.match(result.output.join("\n"), /run "jira-cache-mcp sync --profile failed" first/i);
+  });
+
+  test("warns when the graph has tickets but no completed full sync", async () => {
+    await saveProfiles(profilesPath, { profiles: [profile, { ...profile, name: "partial" }] });
+    const graph = openGraph("partial");
+    await graph.saveTickets([{ ticket: ticket("P-1"), embedding: null }], { replace: false });
+    graph.close();
+    const result = await query(["--profile", "partial"]);
+
+    assert.equal(result.exitCode, ExitCode.Success);
+    assert.deepEqual(resultHeaders(result.output), ["P-1 · Bug · Open · Summary of P-1"]);
+    assert.match(result.output.join("\n"), /no completed full sync/);
+  });
+
   test("--limit cuts the results", async () => {
     const result = await query(["--limit", "1"]);
     assert.deepEqual(resultHeaders(result.output), ["B-1 · Story · Done · Sign-in page"]);

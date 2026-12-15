@@ -19,6 +19,8 @@ export interface SearchResult {
   readonly tickets: StoredTicket[];
   /** Whether the meaning search ran (it needs an embedder). */
   readonly usedVectorSearch: boolean;
+  /** Why the meaning search failed, when it did; the keyword results are still returned. */
+  readonly vectorError?: string;
 }
 
 const FULL_TEXT_SPECIAL = /[+\-&|!(){}[\]^"~*?:\\/]/g;
@@ -61,17 +63,23 @@ export async function searchTickets(
   const text = query.text?.trim();
   let keys: string[];
   let usedVectorSearch = false;
+  let vectorError: string | undefined;
   if (!text) {
     keys = await graph.findKeys(query.filters);
   } else {
     const rankings = [await graph.keywordSearch(escapeFullText(text), query.filters)];
     if (embedder) {
-      const embedding = await embedder.embedText(text);
-      rankings.push(await graph.vectorSearch(embedding, query.filters, VECTOR_CANDIDATES));
-      usedVectorSearch = true;
+      // A local keyword answer beats none when the model is unreachable.
+      try {
+        const embedding = await embedder.embedText(text);
+        rankings.push(await graph.vectorSearch(embedding, query.filters, VECTOR_CANDIDATES));
+        usedVectorSearch = true;
+      } catch (error) {
+        vectorError = error instanceof Error ? error.message : String(error);
+      }
     }
     keys = fuseRankings(rankings);
   }
   if (query.limit !== undefined) keys = keys.slice(0, query.limit);
-  return { tickets: await graph.getTickets(keys), usedVectorSearch };
+  return { tickets: await graph.getTickets(keys), usedVectorSearch, vectorError };
 }

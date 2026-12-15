@@ -137,6 +137,19 @@ describe("searchTickets", () => {
     assert.deepEqual(keys(result).toSorted(), ["A-1", "C-1", "D-1"]);
   });
 
+  test("falls back to keyword search when embedding fails", async () => {
+    const failing: TicketEmbedder = {
+      ...embedder,
+      embedText: async () => {
+        throw new Error("network down");
+      },
+    };
+    const result = await searchTickets(graph, failing, { text: "login", filters: {} });
+    assert.equal(result.usedVectorSearch, false);
+    assert.equal(result.vectorError, "network down");
+    assert.deepEqual(keys(result).toSorted(), ["A-1", "C-1", "D-1"]);
+  });
+
   test("filters apply to both searches", async () => {
     const result = await searchTickets(graph, embedder, {
       text: "login",

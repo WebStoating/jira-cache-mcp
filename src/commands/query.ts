@@ -32,7 +32,9 @@ interface QueryFlags {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function query(this: AppContext, flags: QueryFlags, text?: string): Promise<void> {
+async function query(this: AppContext, flags: QueryFlags, ...words: string[]): Promise<void> {
+  // Unquoted words form one search text: `query login page` = `query "login page"`.
+  const text = words.join(" ").trim() || undefined;
   const { prompts } = this;
   prompts.intro("Query Jira tickets");
 
@@ -66,14 +68,26 @@ async function query(this: AppContext, flags: QueryFlags, text?: string): Promis
   }
 
   try {
-    if (text?.trim() && !this.ticketEmbedder) {
+    // A graph without a completed full sync is new, failed, partial or being rebuilt.
+    if (!(await graph.hasFullSync())) {
+      if ((await graph.findKeys({})).length === 0) {
+        fail(
+          `Profile "${profile.name}" has no synced tickets yet (or a sync is still running). Run "jira-cache-mcp sync --profile ${profile.name}" first.`,
+        );
+        return;
+      }
+      prompts.log.warn(
+        `The graph has no completed full sync (one never finished or is running now), so results may be incomplete. Run "jira-cache-mcp sync --profile ${profile.name}".`,
+      );
+    }
+    if (text && !this.ticketEmbedder) {
       prompts.log.warn(
         "OPENAI_API_KEY is not set, so the text is matched by keywords only, not by meaning.",
       );
     }
-    let tickets;
+    let result;
     try {
-      ({ tickets } = await searchTickets(graph, this.ticketEmbedder, {
+      result = await searchTickets(graph, this.ticketEmbedder, {
         text,
         limit: flags.limit,
         filters: {
@@ -88,11 +102,17 @@ async function query(this: AppContext, flags: QueryFlags, text?: string): Promis
           updatedBefore: flags.updatedBefore,
           relatedTo: flags.relatedTo,
         },
-      }));
+      });
     } catch (error) {
       fail(`Search failed: ${errorMessage(error)}`);
       return;
     }
+    if (result.vectorError) {
+      prompts.log.warn(
+        `Searching by meaning failed, so the text is matched by keywords only: ${result.vectorError}`,
+      );
+    }
+    const { tickets } = result;
 
     if (tickets.length === 0) {
       prompts.log.warn("No tickets match");
@@ -123,15 +143,13 @@ export const queryCommand = buildCommand({
   func: query,
   parameters: {
     positional: {
-      kind: "tuple",
-      parameters: [
-        {
-          placeholder: "text",
-          brief: "Text to search for in summaries and descriptions (keywords and meaning)",
-          parse: String,
-          optional: true,
-        },
-      ],
+      kind: "array",
+      parameter: {
+        placeholder: "text",
+        brief:
+          "Text to search for in summaries and descriptions (keywords and meaning); several words form one text, use -- before text that starts with -",
+        parse: String,
+      },
     },
     flags: {
       profile: {

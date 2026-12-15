@@ -16,6 +16,7 @@ const routes = buildRouteMap<"configure" | "sync" | "query", AppContext>({
 export const app = buildApplication(routes, {
   name: "jira-cache-mcp",
   // Flags such as `createdAfter` are typed and shown as `--created-after`.
-  scanner: { caseStyle: "allow-kebab-for-camel" },
+  // `--` ends the flags, so `query -- -text` searches for "-text".
+  scanner: { caseStyle: "allow-kebab-for-camel", allowArgumentEscapeSequence: true },
   documentation: { caseStyle: "convert-camel-to-kebab" },
 });
