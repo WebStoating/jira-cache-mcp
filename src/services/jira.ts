@@ -25,6 +25,10 @@ export interface Ticket {
   /** Plain-text description, converted from Atlassian Document Format. */
   readonly description: string;
   readonly labels: readonly string[];
+  /** The assignee's display name; `""` if unassigned. */
+  readonly assignee: string;
+  /** When the ticket was created (Jira's `created` field), as an ISO 8601 UTC string; `""` if unknown. */
+  readonly created: string;
   /** When the ticket was last modified (Jira's `updated` field), as an ISO 8601 UTC string; `""` if unknown. */
   readonly updated: string;
   /** Linked tickets (Jira issue links), in the order Jira returns them. */
@@ -83,6 +87,8 @@ export const TICKET_FIELDS = [
   "status",
   "description",
   "labels",
+  "assignee",
+  "created",
   "issuelinks",
   "updated",
   "comment",
@@ -175,6 +181,8 @@ export function toTicket(issue: {
     summary: typeof fields.summary === "string" ? fields.summary : "",
     description: adfToText(fields.description),
     labels,
+    assignee: str(record(fields.assignee)?.displayName),
+    created: toIsoTimestamp(fields.created),
     updated: toIsoTimestamp(fields.updated),
     related: Array.isArray(fields.issuelinks)
       ? fields.issuelinks.flatMap((link) => toRelatedTicket(link) ?? [])

@@ -35,7 +35,7 @@ describe("toIsoTimestamp", () => {
 });
 
 describe("toTicket", () => {
-  test("reads ID, type, status, summary, description and labels", () => {
+  test("reads ID, type, status, summary, description, labels, assignee and dates", () => {
     const ticket = toTicket({
       key: "PROJ-1",
       fields: {
@@ -48,6 +48,8 @@ describe("toTicket", () => {
           content: [{ type: "paragraph", content: [{ type: "text", text: "Steps to reproduce" }] }],
         },
         labels: ["auth", "web"],
+        assignee: { accountId: "u1", displayName: "Bob" },
+        created: "2026-12-01T09:00:00.000+0000",
         updated: "2026-12-10T14:23:45.123+0000",
         issuelinks: [
           {
@@ -71,6 +73,8 @@ describe("toTicket", () => {
       summary: "Fix login",
       description: "Steps to reproduce",
       labels: ["auth", "web"],
+      assignee: "Bob",
+      created: "2026-12-01T09:00:00.000Z",
       updated: "2026-12-10T14:23:45.123Z",
       related: [
         {
@@ -140,6 +144,8 @@ describe("toTicket", () => {
       summary: "",
       description: "",
       labels: [],
+      assignee: "",
+      created: "",
       updated: "",
       related: [],
       comments: [],
@@ -168,6 +174,8 @@ const page = (keys: string[], nextPageToken?: string) => ({
       summary: `Title ${key}`,
       issuetype: { name: "Task" },
       status: { name: "Open" },
+      assignee: { accountId: "u1", displayName: "Bob" },
+      created: "2026-12-01T09:00:00.000+0000",
       updated: "2026-12-10T14:23:45.123+0000",
     },
   })),
@@ -209,6 +217,8 @@ describe("createJiraClient", () => {
         summary: "Title PROJ-1",
         description: "",
         labels: [],
+        assignee: "Bob",
+        created: "2026-12-01T09:00:00.000Z",
         updated: "2026-12-10T14:23:45.123Z",
         related: [],
         comments: [],

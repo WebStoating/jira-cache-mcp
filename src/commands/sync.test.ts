@@ -52,6 +52,8 @@ describe("sync", () => {
       summary: "Fix login",
       description: "Users are sent to a blank page.\nHappens on Safari only.",
       labels: ["auth", "web"],
+      assignee: "Bob",
+      created: "2026-12-01T09:00:00.000Z",
       updated: "2026-12-10T14:23:45.123Z",
       related: [
         {
@@ -92,6 +94,8 @@ describe("sync", () => {
       summary: "Add search",
       description: "",
       labels: [],
+      assignee: "",
+      created: "",
       updated: "",
       related: [],
       comments: [],
@@ -220,7 +224,11 @@ describe("sync", () => {
     assert.ok(
       result.output.includes(
         [
-          `Last modified: ${formatTimestamp("2026-12-10T14:23:45.123Z")}`,
+          [
+            "Assignee: Bob",
+            `Created: ${formatTimestamp("2026-12-01T09:00:00.000Z")}`,
+            `Last modified: ${formatTimestamp("2026-12-10T14:23:45.123Z")}`,
+          ].join("\n"),
           "Description:\nUsers are sent to a blank page.\nHappens on Safari only.",
           "Labels: auth, web",
           [
@@ -243,7 +251,7 @@ describe("sync", () => {
     assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
     assert.ok(
       result.output.includes(
-        "Last modified: (unknown)\n\nDescription:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)\n\nComments: (none)",
+        "Assignee: (unassigned)\nCreated: (unknown)\nLast modified: (unknown)\n\nDescription:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)\n\nComments: (none)",
       ),
     );
   });
@@ -380,6 +388,8 @@ describe("ticket formatting", () => {
     summary: "Title",
     description: "x".repeat(MAX_DESCRIPTION_LENGTH + 10),
     labels: [],
+    assignee: "",
+    created: "",
     updated: "",
     related: [],
     comments: [],
@@ -397,9 +407,21 @@ describe("ticket formatting", () => {
     assert.equal(formatTimestamp(""), "(unknown)");
   });
 
-  test("puts the last modified date first in the details", () => {
-    const details = formatTicketDetails({ ...ticket, updated: "2026-12-10T14:23:45.123Z" }, "UTC");
-    assert.ok(details.startsWith("Last modified: 2026-12-10 14:23 UTC\n\nDescription:"));
+  test("puts the assignee and dates first in the details", () => {
+    const details = formatTicketDetails(
+      {
+        ...ticket,
+        assignee: "Bob",
+        created: "2026-12-01T09:00:00.000Z",
+        updated: "2026-12-10T14:23:45.123Z",
+      },
+      "UTC",
+    );
+    assert.ok(
+      details.startsWith(
+        "Assignee: Bob\nCreated: 2026-12-01 09:00 UTC\nLast modified: 2026-12-10 14:23 UTC\n\nDescription:",
+      ),
+    );
   });
 
   test("marks related tickets found by AI", () => {

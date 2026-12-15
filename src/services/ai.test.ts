@@ -17,6 +17,8 @@ const ticket: Ticket = {
   summary: "Fix login",
   description: "Blocked by PROJ-3 until the API is ready. See also proj-9.",
   labels: [],
+  assignee: "",
+  created: "",
   updated: "",
   related: [
     { key: "PROJ-7", type: "Blocks", direction: "outbound", relation: "blocks", source: "jira" },

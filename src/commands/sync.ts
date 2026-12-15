@@ -105,13 +105,17 @@ export function formatComment(comment: TicketComment, timeZone?: string): string
   return `${header}\n${body.replace(/^/gm, "  ")}`;
 }
 
-/** Details below the header: last modified date, description, labels, related tickets and comments. */
+/** Details below the header: assignee, created and last modified dates, description, labels, related tickets and comments. */
 export function formatTicketDetails(ticket: Ticket, timeZone?: string): string {
   const description = ticket.description
     ? truncate(ticket.description, MAX_DESCRIPTION_LENGTH)
     : "(none)";
   return [
-    `Last modified: ${formatTimestamp(ticket.updated, timeZone)}`,
+    [
+      `Assignee: ${ticket.assignee || "(unassigned)"}`,
+      `Created: ${formatTimestamp(ticket.created, timeZone)}`,
+      `Last modified: ${formatTimestamp(ticket.updated, timeZone)}`,
+    ].join("\n"),
     `Description:\n${description}`,
     `Labels: ${ticket.labels.length > 0 ? ticket.labels.join(", ") : "(none)"}`,
     ticket.related.length > 0
@@ -272,6 +276,6 @@ export const syncCommand = buildCommand({
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its last modified date, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound) and comments (author, date and text, oldest first).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its assignee, created and last modified dates, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound) and comments (author, date and text, oldest first).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.",
   },
 });
