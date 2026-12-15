@@ -8,6 +8,7 @@ import {
 } from "./services/ai.ts";
 import { graphPath, openTicketGraph, type TicketGraphOpener } from "./services/graph.ts";
 import { createJiraClient, type JiraClientFactory } from "./services/jira.ts";
+import { type McpServer, serveOverStdio } from "./services/mcp.ts";
 import { defaultProfilesPath } from "./services/profiles.ts";
 
 /** The clack functions commands use; tests replace them with fakes. */
@@ -36,6 +37,8 @@ export interface AppContext extends CommandContext {
   readonly openTicketGraph: TicketGraphOpener;
   /** Creates embeddings for the graph's vector search; `undefined` when AI is not configured. */
   readonly ticketEmbedder: TicketEmbedder | undefined;
+  /** Runs an MCP server until its client disconnects (stdio in the real CLI). */
+  readonly serveMcp: (server: McpServer) => Promise<void>;
 }
 
 export function buildContext(process: NodeJS.Process): AppContext {
@@ -49,5 +52,6 @@ export function buildContext(process: NodeJS.Process): AppContext {
     openTicketGraph: (profileName, options) =>
       openTicketGraph(graphPath(profilesPath, profileName), options),
     ticketEmbedder: ticketEmbedderFromEnv(process.env),
+    serveMcp: (server) => serveOverStdio(server),
   };
 }

@@ -63,6 +63,20 @@ export interface StoredTicket {
   readonly related: readonly StoredRelatedTicket[];
 }
 
+/** A field value and how many synced tickets have it. */
+export interface FieldValue {
+  readonly value: string;
+  readonly count: number;
+}
+
+/** The values present in the graph, most common first, for building filters. */
+export interface FieldValues {
+  readonly types: FieldValue[];
+  readonly statuses: FieldValue[];
+  readonly assignees: FieldValue[];
+  readonly labels: FieldValue[];
+}
+
 /** Thrown when a graph is opened read-only before it was ever created. */
 export class GraphNotFoundError extends Error {
   constructor(path: string) {
@@ -96,6 +110,8 @@ export interface TicketGraph {
   ): Promise<string[]>;
   /** The synced tickets with these keys, in the same order; unknown keys and placeholders are skipped. */
   getTickets(keys: readonly string[]): Promise<StoredTicket[]>;
+  /** The types, statuses, assignees and labels of synced tickets, with counts; empty values left out. */
+  fieldValues(): Promise<FieldValues>;
   /** Releases the database. Idempotent. */
   close(): void;
 }
@@ -265,6 +281,18 @@ function toStoredTicket(row: Record<string, unknown>): StoredTicket {
   };
 }
 
+/** `field` must be one of the fixed property names below, never user input. */
+const fieldValuesQuery = (field: "type" | "status" | "assignee") =>
+  `MATCH (t:Ticket) WHERE t.type IS NOT NULL AND t.${field} IS NOT NULL AND t.${field} <> ''
+RETURN t.${field} AS value, count(*) AS count ORDER BY count DESC, value`;
+
+const LABEL_VALUES = `MATCH (t:Ticket) WHERE t.type IS NOT NULL UNWIND t.labels AS value
+WITH value WHERE value <> ''
+RETURN value, count(*) AS count ORDER BY count DESC, value`;
+
+const toFieldValues = (rows: Record<string, unknown>[]): FieldValue[] =>
+  rows.map((row) => ({ value: text(row.value), count: Number(row.count) }));
+
 const keysOf = (rows: Record<string, unknown>[]) => rows.map((row) => text(row.key));
 
 interface RelationshipRow {
@@ -404,6 +432,14 @@ export function openTicketGraph(path: string, options: { readOnly?: boolean } = 
       const result = await conn.queryAsync(GET_TICKETS, { keys: [...keys] });
       const byKey = new Map(result.rows.map((row) => [text(row.key), toStoredTicket(row)]));
       return keys.flatMap((key) => byKey.get(key) ?? []);
+    },
+    async fieldValues() {
+      return {
+        types: toFieldValues((await conn.queryAsync(fieldValuesQuery("type"))).rows),
+        statuses: toFieldValues((await conn.queryAsync(fieldValuesQuery("status"))).rows),
+        assignees: toFieldValues((await conn.queryAsync(fieldValuesQuery("assignee"))).rows),
+        labels: toFieldValues((await conn.queryAsync(LABEL_VALUES)).rows),
+      };
     },
     close() {
       conn.close();

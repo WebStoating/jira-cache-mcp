@@ -422,6 +422,29 @@ describe("graph queries", () => {
     assert.equal(c!.created, "");
   });
 
+  test("fieldValues lists each field's values with counts, placeholders excluded", async () => {
+    assert.deepEqual(await graph.fieldValues(), {
+      types: [
+        { value: "Bug", count: 1 },
+        { value: "Story", count: 1 },
+        { value: "Task", count: 1 },
+      ],
+      statuses: [
+        { value: "Done", count: 1 },
+        { value: "In Progress", count: 1 },
+        { value: "Open", count: 1 },
+      ],
+      assignees: [
+        { value: "Alice", count: 1 },
+        { value: "O'Brien", count: 1 },
+      ],
+      labels: [
+        { value: "auth", count: 1 },
+        { value: "web", count: 1 },
+      ],
+    });
+  });
+
   test("a read-only open of a missing graph fails without creating it", () => {
     const missing = join(path, "..", "never-synced");
     assert.throws(() => openTicketGraph(missing, { readOnly: true }), GraphNotFoundError);

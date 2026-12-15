@@ -117,6 +117,7 @@ export function fakeTicketGraph(
       keywordSearch: notFaked,
       vectorSearch: notFaked,
       getTickets: notFaked,
+      fieldValues: notFaked,
       close: () => {
         isClosed = true;
       },
@@ -135,6 +136,7 @@ export async function runCli(
     relatedTicketExtractor?: RelatedTicketExtractor;
     openTicketGraph?: TicketGraphOpener;
     ticketEmbedder?: TicketEmbedder;
+    serveMcp?: AppContext["serveMcp"];
   } = {},
 ) {
   let stdout = "";
@@ -156,6 +158,11 @@ export async function runCli(
     relatedTicketExtractor: options.relatedTicketExtractor,
     openTicketGraph: options.openTicketGraph ?? fakeTicketGraph().open,
     ticketEmbedder: options.ticketEmbedder,
+    serveMcp:
+      options.serveMcp ??
+      (async () => {
+        throw new Error("Tests must pass serveMcp to run an MCP server");
+      }),
   };
   await run(app, argv, { ...context, forCommand: () => context });
   return {
