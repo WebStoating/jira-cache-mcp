@@ -1,4 +1,4 @@
-# jira-cache-mcp
+# Local Jira Cache MCP
 
 Cache your Jira Cloud tickets in a local knowledge graph, search them from the
 command line and give AI assistants (Claude Code, Claude Desktop or any other
@@ -14,6 +14,31 @@ command line and give AI assistants (Claude Code, Claude Desktop or any other
   cached tickets without calling Jira.
 
 Everything is stored on your machine in `~/.jira-cache-mcp/`.
+
+## Why
+
+More and more Jira tickets are written by AI. Meeting notes are transcribed,
+and a coding agent turns them into tickets through the Atlassian MCP server.
+Tickets get created quickly, but the context ends up spread across many of
+them:
+
+- A ticket says "see PROJ-412" in its description, or "this replaces what we
+  agreed in PROJ-388" in a comment, without a formal Jira issue link.
+- Decisions change in later meetings and land in new tickets or comments, while
+  the original ticket still describes the old plan.
+- To know what to build, a developer, or a coding agent, has to open one ticket,
+  follow the references, open those, and piece it all together by hand.
+
+Jira search and issue links don't help much here, because the most important
+connections live in free text.
+
+jira-cache-mcp turns the tickets into a **knowledge graph**. `sync` stores every
+ticket with its Jira issue links, and AI reads each description and its comments
+to find the tickets they mention, adding those as links too. Your coding agent
+can then ask for a ticket and follow its links in both directions, or find
+related work by meaning, and get the full picture before it writes any code.
+Everything comes from a local cache, so these lookups are fast and don't use up
+Jira API limits.
 
 ## Requirements
 
