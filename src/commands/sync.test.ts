@@ -11,13 +11,10 @@ import type { JiraClientFactory, RelatedTicket, SearchOptions, Ticket } from "..
 import { loadProfiles, saveProfiles } from "../services/profiles.ts";
 import { fakeTicketGraph, runCli, tempDir } from "../services/test-support.ts";
 import {
-  formatComment,
   formatRelatedTicket,
   formatTicketDetails,
   formatTicketHeader,
   formatTimestamp,
-  MAX_COMMENT_LENGTH,
-  MAX_DESCRIPTION_LENGTH,
 } from "./sync.ts";
 import { DEFAULT_SYNC_JQL, type Profile } from "../services/validation.ts";
 
@@ -229,7 +226,7 @@ describe("sync", () => {
     assert.match(result.output.join("\n"), /No tickets were updated since the last sync/);
   });
 
-  test("shows ID, type, status and summary, then description, labels and related tickets", async () => {
+  test("shows only ID, type, status, title, assignee, dates and related tickets", async () => {
     const result = await sync([]);
     const output = result.output.join("\n");
 
@@ -243,21 +240,11 @@ describe("sync", () => {
             `Created: ${formatTimestamp("2026-12-01T09:00:00.000Z")}`,
             `Last modified: ${formatTimestamp("2026-12-10T14:23:45.123Z")}`,
           ].join("\n"),
-          "Description:\nUsers are sent to a blank page.\nHappens on Safari only.",
-          "Labels: auth, web",
           [
             "Related tickets:",
             "- PROJ-7 · Blocks · outbound (blocks)",
             "- PROJ-3 · Blocks · inbound (is blocked by)",
             "- OPS-12 · Relates · outbound (relates to)",
-          ].join("\n"),
-          [
-            "Comments (2):",
-            `- Alice · ${formatTimestamp("2026-12-10T15:00:00.000Z")}`,
-            "  Reproduced on Safari 18.",
-            "  Not on Chrome.",
-            "- (unknown author) · (unknown)",
-            "  (empty)",
           ].join("\n"),
         ].join("\n\n"),
       ),
@@ -265,7 +252,7 @@ describe("sync", () => {
     assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
     assert.ok(
       result.output.includes(
-        "Assignee: (unassigned)\nCreated: (unknown)\nLast modified: (unknown)\n\nDescription:\n(none)\n\nLabels: (none)\n\nRelated tickets: (none)\n\nComments: (none)",
+        "Assignee: (unassigned)\nCreated: (unknown)\nLast modified: (unknown)\n\nRelated tickets: (none)",
       ),
     );
   });
@@ -362,6 +349,25 @@ describe("sync", () => {
       output,
       /- OPS-12 · Relates · outbound \(relates to\)\n- PROJ-9 · Relates · outbound \(relates to\) · found by AI/,
     );
+  });
+
+  test("logs how many tickets AI has processed out of the total", async () => {
+    const extractor: RelatedTicketExtractor = {
+      model: "test-model",
+      extract: async (ticket) => {
+        if (ticket.key === "PROJ-2") throw new Error("rate limited");
+        return [];
+      },
+    };
+
+    const result = await sync([], undefined, extractor);
+
+    // Tickets run concurrently, so either may finish first.
+    const progress = result.output.filter((line) => line.startsWith("AI processed"));
+    assert.equal(progress.length, 2);
+    assert.match(progress[0]!, /^AI processed 1 of 2 tickets \((PROJ-1|PROJ-2)\)$/);
+    assert.match(progress[1]!, /^AI processed 2 of 2 tickets \((PROJ-1|PROJ-2)\)$/);
+    assert.notEqual(progress[0]!.slice(-7), progress[1]!.slice(-7));
   });
 
   test("reports an AI failure for one ticket and keeps going", async () => {
@@ -573,13 +579,13 @@ describe("ticket formatting", () => {
     type: "",
     status: "",
     summary: "Title",
-    description: "x".repeat(MAX_DESCRIPTION_LENGTH + 10),
-    labels: [],
+    description: "Long description",
+    labels: ["web"],
+    comments: [{ author: "Alice", body: "A comment", created: "" }],
     assignee: "",
     created: "",
     updated: "",
     related: [],
-    comments: [],
   };
 
   test("formats the last modified date in the given time zone", () => {
@@ -594,7 +600,7 @@ describe("ticket formatting", () => {
     assert.equal(formatTimestamp(""), "(unknown)");
   });
 
-  test("puts the assignee and dates first in the details", () => {
+  test("shows the assignee, dates and related tickets, and nothing else", () => {
     const details = formatTicketDetails(
       {
         ...ticket,
@@ -604,10 +610,9 @@ describe("ticket formatting", () => {
       },
       "UTC",
     );
-    assert.ok(
-      details.startsWith(
-        "Assignee: Bob\nCreated: 2026-12-01 09:00 UTC\nLast modified: 2026-12-10 14:23 UTC\n\nDescription:",
-      ),
+    assert.equal(
+      details,
+      "Assignee: Bob\nCreated: 2026-12-01 09:00 UTC\nLast modified: 2026-12-10 14:23 UTC\n\nRelated tickets: (none)",
     );
   });
 
@@ -639,21 +644,5 @@ describe("ticket formatting", () => {
 
   test("shows '-' for a missing type or status", () => {
     assert.equal(formatTicketHeader(ticket), "A-1 · - · - · Title");
-  });
-
-  test("cuts long comments", () => {
-    const text = formatComment({
-      author: "A",
-      body: "y".repeat(MAX_COMMENT_LENGTH + 10),
-      created: "",
-    });
-    assert.ok(text.includes(`  ${"y".repeat(MAX_COMMENT_LENGTH)}…`));
-    assert.ok(!text.includes("y".repeat(MAX_COMMENT_LENGTH + 1)));
-  });
-
-  test("cuts long descriptions", () => {
-    const details = formatTicketDetails(ticket);
-    assert.ok(details.includes(`${"x".repeat(MAX_DESCRIPTION_LENGTH)}…`));
-    assert.ok(!details.includes("x".repeat(MAX_DESCRIPTION_LENGTH + 1)));
   });
 });

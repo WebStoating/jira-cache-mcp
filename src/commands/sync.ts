@@ -6,7 +6,6 @@ import {
   jqlUpdatedSince,
   type RelatedTicket,
   type Ticket,
-  type TicketComment,
 } from "../services/jira.ts";
 import { loadProfiles, saveProfiles, upsertProfile } from "../services/profiles.ts";
 import {
@@ -31,18 +30,8 @@ interface SyncFlags {
   readonly limit?: number;
 }
 
-/** Longest description `sync` prints; longer ones are cut and marked with "…". */
-export const MAX_DESCRIPTION_LENGTH = 500;
-
 /** How many tickets `sync` sends to the AI model at the same time. */
 export const AI_CONCURRENCY = 4;
-
-/** Longest comment body `sync` prints; longer ones are cut and marked with "…". */
-export const MAX_COMMENT_LENGTH = 500;
-
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max).trimEnd()}…`;
-}
 
 /** Header line: Ticket ID · Issue Type · Status · Summary. */
 export function formatTicketHeader(ticket: Ticket): string {
@@ -100,32 +89,17 @@ export function formatTimestamp(iso: string, timeZone?: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${parts.timeZoneName}`;
 }
 
-/** One comment: `- Author · created`, then the body indented below it. */
-export function formatComment(comment: TicketComment, timeZone?: string): string {
-  const header = `- ${comment.author || "(unknown author)"} · ${formatTimestamp(comment.created, timeZone)}`;
-  const body = comment.body ? truncate(comment.body, MAX_COMMENT_LENGTH) : "(empty)";
-  return `${header}\n${body.replace(/^/gm, "  ")}`;
-}
-
-/** Details below the header: assignee, created and last modified dates, description, labels, related tickets and comments. */
+/** Details below the header: assignee, created and last modified dates, and related tickets. */
 export function formatTicketDetails(ticket: Ticket, timeZone?: string): string {
-  const description = ticket.description
-    ? truncate(ticket.description, MAX_DESCRIPTION_LENGTH)
-    : "(none)";
   return [
     [
       `Assignee: ${ticket.assignee || "(unassigned)"}`,
       `Created: ${formatTimestamp(ticket.created, timeZone)}`,
       `Last modified: ${formatTimestamp(ticket.updated, timeZone)}`,
     ].join("\n"),
-    `Description:\n${description}`,
-    `Labels: ${ticket.labels.length > 0 ? ticket.labels.join(", ") : "(none)"}`,
     ticket.related.length > 0
       ? `Related tickets:\n${ticket.related.map(formatRelatedTicket).join("\n")}`
       : "Related tickets: (none)",
-    ticket.comments.length > 0
-      ? `Comments (${ticket.comments.length}):\n${ticket.comments.map((c) => formatComment(c, timeZone)).join("\n")}`
-      : "Comments: (none)",
   ].join("\n\n");
 }
 
@@ -148,6 +122,11 @@ async function addAiRelatedTickets(this: AppContext, tickets: Ticket[]): Promise
     `Extracting related tickets from descriptions and comments with AI (${extractor.model})`,
   );
   let found = 0;
+  let processed = 0;
+  const logProgress = (ticket: Ticket) => {
+    processed++;
+    prompts.log.info(`AI processed ${processed} of ${tickets.length} tickets (${ticket.key})`);
+  };
   const updated = await mapConcurrent(tickets, AI_CONCURRENCY, async (ticket) => {
     let extracted: RelatedTicket[];
     try {
@@ -156,12 +135,14 @@ async function addAiRelatedTickets(this: AppContext, tickets: Ticket[]): Promise
       prompts.log.warn(
         `AI extraction failed for ${ticket.key}: ${error instanceof Error ? error.message : String(error)}`,
       );
+      logProgress(ticket);
       return ticket;
     }
     for (const related of extracted) {
       prompts.log.info(`AI found in ${ticket.key}: ${formatRelatedTicket(related).slice(2)}`);
     }
     found += extracted.length;
+    logProgress(ticket);
     return extracted.length > 0
       ? { ...ticket, related: [...ticket.related, ...extracted] }
       : ticket;
@@ -372,6 +353,6 @@ export const syncCommand = buildCommand({
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its assignee, created and last modified dates, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound) and comments (author, date and text, oldest first).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.\nEvery run saves the tickets and their related tickets to the profile's knowledge graph (~/.jira-cache-mcp/<profile>/), with OpenAI embeddings (OPENAI_EMBEDDING_MODEL, default text-embedding-3-small) of each summary and description for vector search. A full sync (no last sync time, no --jql, no --limit) rebuilds the graph from scratch; other runs update and add tickets. Until a full sync of the graph has completed, the last sync time is ignored.",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its assignee, created and last modified dates and related tickets (issue links, with the link type and whether the link is inbound or outbound).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.\nEvery run saves the tickets and their related tickets to the profile's knowledge graph (~/.jira-cache-mcp/<profile>/), with OpenAI embeddings (OPENAI_EMBEDDING_MODEL, default text-embedding-3-small) of each summary and description for vector search. A full sync (no last sync time, no --jql, no --limit) rebuilds the graph from scratch; other runs update and add tickets. Until a full sync of the graph has completed, the last sync time is ignored.",
   },
 });
