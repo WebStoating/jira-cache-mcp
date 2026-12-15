@@ -1,6 +1,8 @@
 permissions:
   ai:
     skills: true
+  koffi:
+    build: false
 skills:
   dirs:
     - .claude/skills

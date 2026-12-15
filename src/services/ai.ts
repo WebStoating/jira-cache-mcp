@@ -7,6 +7,9 @@ import { parseIssueKey } from "./validation.ts";
 /** Model used when `OPENAI_MODEL` is not set. */
 export const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
 
+/** Size of the ticket embedding vectors; the graph's vector index uses the same size. */
+export const EMBEDDING_DIMENSIONS = 1536;
+
 /** Most characters of description and comments sent to the model per ticket. */
 export const MAX_AI_INPUT_LENGTH = 20_000;
 
