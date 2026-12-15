@@ -121,6 +121,7 @@ describe("openTicketGraph", () => {
       {
         ticket: ticket("A-1", {
           status: "Done",
+          description: "Steps to reproduce\nOpen the login page",
           labels: ["a"],
           assignee: "Bob",
           created: "2026-12-01T09:00:00.000Z",
@@ -129,12 +130,13 @@ describe("openTicketGraph", () => {
       },
     ]);
     const rows = read(
-      "MATCH (t:Ticket) RETURN t.key AS key, t.status AS status, t.labels AS labels, t.assignee AS assignee, t.created AS created, t.updated AS updated, t.embedding AS embedding",
+      "MATCH (t:Ticket) RETURN t.key AS key, t.status AS status, t.description AS description, t.labels AS labels, t.assignee AS assignee, t.created AS created, t.updated AS updated, t.embedding AS embedding",
     );
     assert.equal(rows.length, 1);
     const [row] = rows;
     assert.equal(row!.key, "A-1");
     assert.equal(row!.status, "Done");
+    assert.equal(row!.description, "Steps to reproduce\nOpen the login page");
     assert.deepEqual(row!.labels, ["a"]);
     assert.equal(row!.assignee, "Bob");
     assert.ok(row!.created instanceof CypherDateTime);
