@@ -1,5 +1,5 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateText, type LanguageModel, Output } from "ai";
+import { type EmbeddingModel, embedMany, generateText, type LanguageModel, Output } from "ai";
 import { z } from "zod";
 import type { RelatedTicket, Ticket } from "./jira.ts";
 import { parseIssueKey } from "./validation.ts";
@@ -9,6 +9,12 @@ export const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
 
 /** Size of the ticket embedding vectors; the graph's vector index uses the same size. */
 export const EMBEDDING_DIMENSIONS = 1536;
+
+/** Embedding model used when `OPENAI_EMBEDDING_MODEL` is not set. */
+export const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
+
+/** Most characters embedded per ticket; the model's limit is 8191 tokens. */
+export const MAX_EMBEDDING_INPUT_LENGTH = 16_000;
 
 /** Most characters of description and comments sent to the model per ticket. */
 export const MAX_AI_INPUT_LENGTH = 20_000;
@@ -127,4 +133,57 @@ export function relatedTicketExtractorFromEnv(
   const modelId = env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
   const openai = createOpenAI({ apiKey, baseURL: env.OPENAI_BASE_URL?.trim() || undefined });
   return createRelatedTicketExtractor(openai(modelId), modelId);
+}
+
+/** Creates vectors for tickets' summaries and descriptions. Tests replace it with a fake. */
+export interface TicketEmbedder {
+  /** The model ID, for messages. */
+  readonly model: string;
+  /** One vector per ticket, in order; `null` for a ticket with no summary or description. */
+  embed(tickets: readonly Ticket[]): Promise<(number[] | null)[]>;
+}
+
+/** The text embedded for a ticket: the summary, a blank line, then the description. */
+export function embeddingText(ticket: Ticket): string {
+  const text = [ticket.summary.trim(), ticket.description.trim()].filter(Boolean).join("\n\n");
+  return text.slice(0, MAX_EMBEDDING_INPUT_LENGTH);
+}
+
+/** Creates an embedder that asks `model` (an AI SDK embedding model) for `EMBEDDING_DIMENSIONS`-sized vectors. */
+export function createTicketEmbedder(model: EmbeddingModel, modelId: string): TicketEmbedder {
+  return {
+    model: modelId,
+    async embed(tickets) {
+      const texts = tickets.map(embeddingText);
+      const values = texts.filter(Boolean);
+      if (values.length === 0) return texts.map(() => null);
+
+      const { embeddings } = await embedMany({ model, values, dimensions: EMBEDDING_DIMENSIONS });
+      for (const embedding of embeddings) {
+        if (embedding.length !== EMBEDDING_DIMENSIONS) {
+          throw new Error(
+            `Embedding model ${modelId} returned vectors of size ${embedding.length}, but the graph needs ${EMBEDDING_DIMENSIONS}. Use a model that supports ${EMBEDDING_DIMENSIONS} dimensions.`,
+          );
+        }
+      }
+      let next = 0;
+      return texts.map((text) => (text ? embeddings[next++]! : null));
+    },
+  };
+}
+
+/**
+ * Builds the embedder from environment variables, or returns `undefined`
+ * when `OPENAI_API_KEY` is not set. `OPENAI_EMBEDDING_MODEL` picks the model
+ * (default `DEFAULT_EMBEDDING_MODEL`) and `OPENAI_BASE_URL` an
+ * OpenAI-compatible endpoint.
+ */
+export function ticketEmbedderFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): TicketEmbedder | undefined {
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!apiKey) return undefined;
+  const modelId = env.OPENAI_EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL;
+  const openai = createOpenAI({ apiKey, baseURL: env.OPENAI_BASE_URL?.trim() || undefined });
+  return createTicketEmbedder(openai.embeddingModel(modelId), modelId);
 }

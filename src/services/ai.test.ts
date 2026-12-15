@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { MockLanguageModelV4 } from "ai/test";
+import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import {
   createRelatedTicketExtractor,
+  createTicketEmbedder,
+  DEFAULT_EMBEDDING_MODEL,
   DEFAULT_OPENAI_MODEL,
+  EMBEDDING_DIMENSIONS,
+  embeddingText,
   MAX_AI_INPUT_LENGTH,
+  MAX_EMBEDDING_INPUT_LENGTH,
   relatedTicketExtractorFromEnv,
+  ticketEmbedderFromEnv,
   ticketText,
 } from "./ai.ts";
 import type { Ticket } from "./jira.ts";
@@ -176,5 +182,110 @@ describe("relatedTicketExtractorFromEnv", () => {
     assert.ok(request.url.startsWith("https://llm.example.com/v1/"), request.url);
     assert.equal(request.headers.get("authorization"), "Bearer sk-test");
     assert.equal(((await request.json()) as { model?: string }).model, "gpt-test");
+  });
+});
+
+describe("embeddingText", () => {
+  test("joins the summary and description with a blank line", () => {
+    assert.equal(
+      embeddingText({ ...ticket, summary: "Fix login", description: "Steps" }),
+      "Fix login\n\nSteps",
+    );
+    assert.equal(embeddingText({ ...ticket, summary: "Fix login", description: "" }), "Fix login");
+    assert.equal(embeddingText({ ...ticket, summary: " ", description: "" }), "");
+  });
+
+  test("is cut to MAX_EMBEDDING_INPUT_LENGTH", () => {
+    const text = embeddingText({ ...ticket, description: "x".repeat(50_000) });
+    assert.ok(text.length <= MAX_EMBEDDING_INPUT_LENGTH);
+  });
+});
+
+describe("createTicketEmbedder", () => {
+  const vector = (value: number) => Array.from({ length: EMBEDDING_DIMENSIONS }, () => value);
+
+  function mockModel(embeddings: number[][]) {
+    return new MockEmbeddingModelV4({
+      modelId: "embed-test",
+      maxEmbeddingsPerCall: 100,
+      doEmbed: async () => ({ embeddings, warnings: [] }),
+    });
+  }
+
+  test("embeds tickets in order and skips tickets without text", async () => {
+    const model = mockModel([vector(0.1), vector(0.2)]);
+    const embedder = createTicketEmbedder(model, "embed-test");
+    const result = await embedder.embed([
+      { ...ticket, summary: "One", description: "" },
+      { ...ticket, summary: "", description: "" },
+      { ...ticket, summary: "Three", description: "" },
+    ]);
+
+    assert.deepEqual(result, [vector(0.1), null, vector(0.2)]);
+    assert.equal(model.doEmbedCalls.length, 1);
+    assert.deepEqual(model.doEmbedCalls[0]!.values, ["One", "Three"]);
+    assert.equal(model.doEmbedCalls[0]!.dimensions, EMBEDDING_DIMENSIONS);
+  });
+
+  test("does not call the model when no ticket has text", async () => {
+    const model = mockModel([]);
+    const embedder = createTicketEmbedder(model, "embed-test");
+    assert.deepEqual(await embedder.embed([{ ...ticket, summary: "", description: "" }]), [null]);
+    assert.equal(model.doEmbedCalls.length, 0);
+  });
+
+  test("rejects vectors of the wrong size", async () => {
+    const embedder = createTicketEmbedder(mockModel([[0.1, 0.2, 0.3]]), "embed-test");
+    await assert.rejects(embedder.embed([ticket]), (error: Error) => {
+      assert.match(error.message, /embed-test/);
+      assert.match(error.message, new RegExp(String(EMBEDDING_DIMENSIONS)));
+      return true;
+    });
+  });
+});
+
+describe("ticketEmbedderFromEnv", () => {
+  const realFetch = globalThis.fetch;
+  let requests: Request[];
+
+  beforeEach(() => {
+    requests = [];
+    globalThis.fetch = async (input, init) => {
+      requests.push(new Request(input, init));
+      return Response.json({ error: { message: "stubbed" } }, { status: 400 });
+    };
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test("is undefined without OPENAI_API_KEY", () => {
+    assert.equal(ticketEmbedderFromEnv({}), undefined);
+    assert.equal(ticketEmbedderFromEnv({ OPENAI_API_KEY: "  " }), undefined);
+  });
+
+  test("uses text-embedding-3-small unless OPENAI_EMBEDDING_MODEL is set", () => {
+    assert.equal(DEFAULT_EMBEDDING_MODEL, "text-embedding-3-small");
+    assert.equal(ticketEmbedderFromEnv({ OPENAI_API_KEY: "k" })?.model, DEFAULT_EMBEDDING_MODEL);
+    assert.equal(
+      ticketEmbedderFromEnv({ OPENAI_API_KEY: "k", OPENAI_EMBEDDING_MODEL: "embed-other" })?.model,
+      "embed-other",
+    );
+  });
+
+  test("calls the OpenAI embeddings endpoint with the model and dimensions", async () => {
+    const embedder = ticketEmbedderFromEnv({
+      OPENAI_API_KEY: "sk-test",
+      OPENAI_BASE_URL: "https://llm.example.com/v1",
+    });
+
+    await assert.rejects(embedder!.embed([ticket]));
+    const [request] = requests;
+    assert.ok(request);
+    assert.equal(request.url, "https://llm.example.com/v1/embeddings");
+    assert.equal(request.headers.get("authorization"), "Bearer sk-test");
+    const body = (await request.json()) as { model?: string; dimensions?: number };
+    assert.equal(body.model, "text-embedding-3-small");
+    assert.equal(body.dimensions, EMBEDDING_DIMENSIONS);
   });
 });
