@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { ExitCode, run } from "@stricli/core";
 import { app } from "../app.ts";
 import type { AppContext, Prompts } from "../context.ts";
-import type { RelatedTicketExtractor } from "./ai.ts";
+import type { RelatedTicketExtractor, TicketEmbedder } from "./ai.ts";
+import type { GraphTicket, TicketGraphOpener } from "./graph.ts";
 import type { JiraClientFactory } from "./jira.ts";
 
 /** Answer that makes a fake prompt behave as if the user pressed Ctrl+C. */
@@ -83,6 +84,35 @@ export function tempDir(): { dir: string; cleanup: () => void } {
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+/**
+ * A fake ticket graph that records what is saved. `ticketCount` (default 1,
+ * a graph that was synced before) is what the graph reports before saving;
+ * `openError` / `saveError` make opening or saving fail.
+ */
+export function fakeTicketGraph(
+  options: { ticketCount?: number; openError?: Error; saveError?: Error } = {},
+) {
+  const saved: { tickets: GraphTicket[]; replace: boolean }[] = [];
+  const openedProfiles: string[] = [];
+  let isClosed = false;
+  const open: TicketGraphOpener = (profileName) => {
+    openedProfiles.push(profileName);
+    if (options.openError) throw options.openError;
+    return {
+      path: `/graphs/${profileName}`,
+      ticketCount: async () => options.ticketCount ?? 1,
+      saveTickets: async (tickets, { replace }) => {
+        if (options.saveError) throw options.saveError;
+        saved.push({ tickets: [...tickets], replace });
+      },
+      close: () => {
+        isClosed = true;
+      },
+    };
+  };
+  return { open, saved, openedProfiles, closed: () => isClosed };
+}
+
 /** Runs the CLI app in-process with fake streams, prompts and profiles path. */
 export async function runCli(
   argv: string[],
@@ -91,6 +121,8 @@ export async function runCli(
     profilesPath?: string;
     createJiraClient?: JiraClientFactory;
     relatedTicketExtractor?: RelatedTicketExtractor;
+    openTicketGraph?: TicketGraphOpener;
+    ticketEmbedder?: TicketEmbedder;
   } = {},
 ) {
   let stdout = "";
@@ -110,6 +142,8 @@ export async function runCli(
         throw new Error("Tests must pass createJiraClient to talk to Jira");
       }),
     relatedTicketExtractor: options.relatedTicketExtractor,
+    openTicketGraph: options.openTicketGraph ?? fakeTicketGraph().open,
+    ticketEmbedder: options.ticketEmbedder,
   };
   await run(app, argv, { ...context, forCommand: () => context });
   return {

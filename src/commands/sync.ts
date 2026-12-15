@@ -1,5 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import type { AppContext } from "../context.ts";
+import type { TicketGraph } from "../services/graph.ts";
 import {
   describeJiraError,
   jqlUpdatedSince,
@@ -16,6 +17,7 @@ import {
   parseJql,
   parseLimit,
   parseProfileName,
+  type Profile,
 } from "../services/validation.ts";
 
 interface SyncFlags {
@@ -170,6 +172,33 @@ async function addAiRelatedTickets(this: AppContext, tickets: Ticket[]): Promise
   return updated;
 }
 
+/** Creates embeddings for the tickets, or `null`s with a warning when AI is not configured. */
+async function embedTickets(
+  this: AppContext,
+  tickets: readonly Ticket[],
+): Promise<(number[] | null)[]> {
+  const { prompts, ticketEmbedder: embedder } = this;
+  if (!embedder) {
+    prompts.log.warn(
+      "OPENAI_API_KEY is not set, so tickets are saved without embeddings and vector search will not find them.",
+    );
+    return tickets.map(() => null);
+  }
+  if (tickets.length === 0) return [];
+  const spin = prompts.spinner();
+  spin.start(`Creating embeddings with ${embedder.model}`);
+  try {
+    const embeddings = await embedder.embed(tickets);
+    spin.stop(`Created embeddings for ${tickets.length} ticket${tickets.length === 1 ? "" : "s"}`);
+    return embeddings;
+  } catch (error) {
+    spin.error("Creating embeddings failed");
+    throw error;
+  }
+}
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
   const { prompts } = this;
   prompts.intro("Sync Jira tickets");
@@ -191,9 +220,40 @@ async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
     return;
   }
 
+  let graph: TicketGraph;
+  try {
+    graph = this.openTicketGraph(profile.name);
+  } catch (error) {
+    fail(`Could not open the graph for profile "${profile.name}": ${errorMessage(error)}`);
+    return;
+  }
+  try {
+    await syncInto.call(this, flags, profile, graph, fail);
+  } finally {
+    graph.close();
+  }
+}
+
+async function syncInto(
+  this: AppContext,
+  flags: SyncFlags,
+  profile: Profile,
+  graph: TicketGraph,
+  fail: (message: string) => void,
+): Promise<void> {
+  const { prompts } = this;
+
+  // An empty graph (a new or deleted one) needs every ticket, not just recent changes.
+  const graphEmpty = (await graph.ticketCount()) === 0;
+  if (graphEmpty && profile.lastSyncedAt && flags.jql === undefined) {
+    prompts.log.info(
+      `The graph is empty, so the last sync time is ignored and this is a full sync (${graph.path})`,
+    );
+  }
+
   // --jql runs as given. Otherwise the last sync time, when there is one,
   // replaces the default 180-day window, so Jira scans only recent changes.
-  const lastSyncedAt = flags.jql === undefined ? profile.lastSyncedAt : undefined;
+  const lastSyncedAt = flags.jql === undefined && !graphEmpty ? profile.lastSyncedAt : undefined;
   const startedAt = new Date();
   const jql =
     flags.jql ??
@@ -222,9 +282,37 @@ async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
   }
   spin.stop(`Fetched ${tickets.length} ticket${tickets.length === 1 ? "" : "s"}`);
 
+  tickets = await addAiRelatedTickets.call(this, tickets);
+
+  let embeddings: (number[] | null)[];
+  try {
+    embeddings = await embedTickets.call(this, tickets);
+  } catch (error) {
+    fail(`Could not create embeddings: ${errorMessage(error)}`);
+    return;
+  }
+
   // Only a full run of the default query covers everything the next sync skips.
-  if (flags.limit === undefined && flags.jql === undefined) {
-    // Re-read the file so changes made while fetching are kept.
+  const fullRun = flags.limit === undefined && flags.jql === undefined;
+  const saveSpin = prompts.spinner();
+  saveSpin.start(`Saving tickets to the graph (${graph.path})`);
+  try {
+    await graph.saveTickets(
+      tickets.map((ticket, i) => ({ ticket, embedding: embeddings[i] ?? null })),
+      // A full sync rebuilds the graph, which drops tickets and links gone from Jira.
+      { replace: fullRun && !lastSyncedAt },
+    );
+  } catch (error) {
+    saveSpin.error("Saving to the graph failed");
+    fail(`Could not save tickets to the graph (${graph.path}): ${errorMessage(error)}`);
+    return;
+  }
+  saveSpin.stop(
+    `Saved ${tickets.length} ticket${tickets.length === 1 ? "" : "s"} to the graph (${graph.path})`,
+  );
+
+  if (fullRun) {
+    // Re-read the file so changes made while syncing are kept.
     const file = await loadProfiles(this.profilesPath);
     const current = file.profiles.find((p) => p.name === profile.name);
     if (current) {
@@ -234,8 +322,6 @@ async function sync(this: AppContext, flags: SyncFlags): Promise<void> {
       );
     }
   }
-
-  tickets = await addAiRelatedTickets.call(this, tickets);
 
   if (tickets.length === 0) {
     prompts.log.warn(
@@ -276,6 +362,6 @@ export const syncCommand = buildCommand({
   docs: {
     brief: "Fetch Jira tickets and show their details",
     fullDescription:
-      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its assignee, created and last modified dates, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound) and comments (author, date and text, oldest first).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.",
+      "Searches Jira with the given JQL using the selected profile and lists each ticket's ID, issue type, status and summary, followed by its assignee, created and last modified dates, description, labels and related tickets (issue links, with the link type and whether the link is inbound or outbound) and comments (author, date and text, oldest first).\nWhen OPENAI_API_KEY is set, AI (OPENAI_MODEL, default gpt-6-luna) also finds tickets mentioned in each description and its comments and adds them to the related tickets, marked \"found by AI\".\nWithout --jql, sync fetches tickets updated in the last 180 days, or only those updated after the profile's last sync time when it has one. Without --jql and --limit it fetches every matching ticket and saves the time the sync started to the profile (lastSyncedAt).\n--jql takes priority: the query runs exactly as given, and the last sync time is neither used nor changed.\nEvery run saves the tickets and their related tickets to the profile's knowledge graph (~/.jira-cache-mcp/<profile>/), with OpenAI embeddings (OPENAI_EMBEDDING_MODEL, default text-embedding-3-small) of each summary and description for vector search. A full sync (no last sync time, no --jql, no --limit) rebuilds the graph from scratch; other runs update and add tickets. When the graph is empty, the last sync time is ignored and the run is a full sync.",
   },
 });

@@ -11,7 +11,7 @@ The entry point is `src/index.ts`.
 
 - `src/index.ts`: entry point; loads `.env`, then runs the Stricli app with the real context.
 - `src/app.ts`: the [Stricli](https://bloomberg.github.io/stricli/) application and its route map (`@stricli/core`).
-- `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions), `profilesPath`, `createJiraClient` and `relatedTicketExtractor`. `buildContext()` builds the real one.
+- `src/context.ts`: `AppContext`, the Stricli command context: `process`, `prompts` (clack functions), `profilesPath`, `createJiraClient`, `relatedTicketExtractor`, `openTicketGraph` and `ticketEmbedder`. `buildContext()` builds the real one.
 - `src/commands/<name>.ts`: one Stricli command per file (`configure`, `sync`, `query`), built with `buildCommand`.
 - `src/services/`: the app's domain modules (validation, Jira access, profiles) and the test helpers.
 - `src/common/`: generic helpers with no knowledge of commands or services (`adf.ts`, `env.ts`). Modules here must not import from `services/` or `commands/`.
@@ -20,11 +20,12 @@ Import direction: `commands/` → `services/` → `common/`. Tests sit next to t
 
 - `src/services/validation.ts`: all input validation. `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws, so it works as a Stricli `parse` function) and the Zod schemas for profiles and the profiles file. `promptValidator()` turns a schema into a clack `validate` function.
 - `src/services/jira.ts`: the only module that imports [jira.js](https://github.com/MrRefactoring/jira.js) (v6, Jira Cloud REST API v3). Wraps it behind the small `JiraClient` interface (`searchIssues`, returning `Ticket`s), plus `toTicket` and `describeJiraError` (turns jira.js errors into actionable messages). Searches request only `TICKET_FIELDS`; add a field there and in `Ticket`/`toTicket` to use it. Related tickets come from the `issuelinks` field (`toRelatedTicket`): `outwardIssue` means the link is `outbound` from this ticket (wording from `type.outward`), `inwardIssue` means `inbound` (wording from `type.inward`). Comments come from the `comment` field (`toTicketComment`); the search embeds only some when a ticket has many, so `searchIssues` fetches all of them with `issueComments.getComments` when `commentTotal` is larger than what was embedded.
-- `src/services/ai.ts`: the only module that imports the [Vercel AI SDK](https://ai-sdk.dev) (`ai`, `@ai-sdk/openai`). `RelatedTicketExtractor` finds tickets mentioned in a ticket's description and comments (`generateText` with `Output.object` and a Zod schema) and returns them as `RelatedTicket`s with `source: "ai"`, leaving out the ticket itself, known links, repeats and invalid IDs. `relatedTicketExtractorFromEnv()` builds it from the environment, or returns `undefined` when `OPENAI_API_KEY` is not set.
+- `src/services/ai.ts`: the only module that imports the [Vercel AI SDK](https://ai-sdk.dev) (`ai`, `@ai-sdk/openai`). `RelatedTicketExtractor` finds tickets mentioned in a ticket's description and comments (`generateText` with `Output.object` and a Zod schema) and returns them as `RelatedTicket`s with `source: "ai"`, leaving out the ticket itself, known links, repeats and invalid IDs. `relatedTicketExtractorFromEnv()` builds it from the environment, or returns `undefined` when `OPENAI_API_KEY` is not set. `TicketEmbedder` creates `EMBEDDING_DIMENSIONS` (1536) sized vectors of each ticket's summary and description (`embeddingText`) with `embedMany`; `ticketEmbedderFromEnv()` builds it the same way.
+- `src/services/graph.ts`: the only module that imports [Relate](https://relatedb.ai/) (`@relate/relate`, an embedded openCypher graph database). `openTicketGraph(path)` opens a profile's graph, creates its schema and returns a `TicketGraph` (`ticketCount`, `saveTickets`, `close`). `graphPath()` gives the profile's directory, `relationshipType()` turns a Jira link type into a relationship type.
 - `src/common/adf.ts`: `adfToText()` converts Atlassian Document Format (rich-text fields such as `description` in REST API v3) to plain text.
 - `src/services/profiles.ts`: reads and writes the profiles file (`loadProfiles`, `saveProfiles`, `upsertProfile`).
 - `src/common/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
-- `src/services/test-support.ts`: test helpers (`runCli`, `fakePrompts`, `tempDir`). Excluded from the build in `tsconfig.build.json`.
+- `src/services/test-support.ts`: test helpers (`runCli`, `fakePrompts`, `fakeTicketGraph`, `tempDir`). Excluded from the build in `tsconfig.build.json`.
 
 ## CLI rules
 
@@ -53,10 +54,24 @@ Import direction: `commands/` → `services/` → `common/`. Tests sit next to t
 
 ## AI
 
-- Commands reach the model only through `this.relatedTicketExtractor`, never by importing `ai` or `@ai-sdk/openai` directly. It is `undefined` when AI is not configured: say so with `prompts.log.warn` and carry on without AI.
+- Commands reach the model only through `this.relatedTicketExtractor` and `this.ticketEmbedder`, never by importing `ai` or `@ai-sdk/openai` directly. Each is `undefined` when AI is not configured: say so with `prompts.log.warn` and carry on without AI.
 - `sync` sends up to `AI_CONCURRENCY` tickets at a time, logs every ticket AI finds (`AI found in …`) as it goes, and adds them after the Jira issue links. `formatRelatedTicket` marks them "found by AI". An AI error for one ticket is reported with `prompts.log.warn` and doesn't fail the sync.
-- Tests never call a real model. Command tests pass a fake `relatedTicketExtractor` to `runCli`. `src/services/ai.test.ts` tests the extractor with `MockLanguageModelV4` from `ai/test`, and the OpenAI wiring by stubbing `globalThis.fetch`.
+- Tests never call a real model. Command tests pass a fake `relatedTicketExtractor` and `ticketEmbedder` to `runCli`. `src/services/ai.test.ts` tests the extractor with `MockLanguageModelV4` and the embedder with `MockEmbeddingModelV4` from `ai/test`, and the OpenAI wiring by stubbing `globalThis.fetch`.
 - The `ai` package's install script is approved in `pnpm-workspace.yaml`. It links the version-matched `ai-sdk` skill into `.claude/skills/ai-sdk` (git-ignored). Write AI SDK code from that skill and the bundled docs in `node_modules/ai/docs/`, not from memory: the API changes between versions.
+
+## Knowledge graph
+
+`sync` stores tickets in a per-profile Relate graph in `~/.jira-cache-mcp/<profile>/` (directory mode `0700`, `graphPath(profilesPath, name)`).
+
+- Commands reach it only through `this.openTicketGraph(profileName)`, never by importing `@relate/relate` directly. Only one process can open a graph for writing, so `sync` opens it once and closes it in a `finally`.
+- Schema (created with `IF NOT EXISTS` on every open): unique `Ticket.key`; full-text index `ticket_text` on `summary` and `description`; vector index `ticket_embedding` on `embedding` (cosine, 1536 dimensions).
+- `Ticket` node properties: `key`, `type`, `status`, `summary`, `description`, `labels`, `assignee`, `created` and `updated` (Cypher DateTime, `null` when unknown), `embedding` (`null` without AI). Comments are not stored.
+- Each `RelatedTicket` becomes one relationship, whatever its `source`. The type is `relationshipType(related.type)` (`Blocks` → `BLOCKS`). It points the Jira way: `outbound` from this ticket, `inbound` to it, so a link seen from both tickets is stored once. `relation` holds the outbound wording. A related ticket that was not synced gets a placeholder node with only `key`.
+- Everything is a Cypher parameter except the relationship type, which Cypher can't parameterize; keep `relationshipType` strict.
+- `sync` saves in one transaction per run. A full sync (default query, no `--jql`, no `--limit`, no usable `lastSyncedAt`) deletes everything first (`replace: true`); every other run only upserts, so tickets and links removed from Jira stay until the next full sync. An empty graph (`ticketCount() === 0`) makes `sync` ignore `lastSyncedAt`.
+- Without `OPENAI_API_KEY` tickets are saved with `embedding: null` and a warning. An embedding error fails the sync before anything is saved.
+- Command tests use `fakeTicketGraph()` (also `runCli`'s default; it reports 1 ticket unless told otherwise). `src/services/graph.test.ts` tests the real database in a temp directory and reads it back with a read-only `Database.open`. Tests never open `~/.jira-cache-mcp`.
+- koffi (Relate's native bridge) ships prebuilt binaries; its install script is denied in `pnpm-workspace.yaml` (`build: false`).
 
 ## Configuration file
 
@@ -71,7 +86,7 @@ profiles:
     lastSyncedAt: 2026-12-10T14:00:00.000Z # optional; written by `sync`
 ```
 
-- `lastSyncedAt` is written by `sync` after a full sync (no `--limit`, no `--jql`) succeeds: the time the sync started, as ISO 8601 UTC. When it is set, `sync` without `--jql` fetches only tickets updated after it, also with `--limit` (a limited run never saves it). `--jql` has the highest priority: it runs exactly as given, and `lastSyncedAt` is neither used nor changed. `configure` keeps it while the site URL stays the same and drops it when the URL changes.
+- `lastSyncedAt` is written by `sync` after a full sync (no `--limit`, no `--jql`) succeeds, once the tickets are saved to the graph: the time the sync started, as ISO 8601 UTC. When it is set, `sync` without `--jql` fetches only tickets updated after it, also with `--limit` (a limited run never saves it). `--jql` has the highest priority: it runs exactly as given, and `lastSyncedAt` is neither used nor changed. `configure` keeps it while the site URL stays the same and drops it when the URL changes. It is ignored while the profile's graph is empty. To rebuild the graph, remove it and run `sync`.
 
 - The file is validated with `ProfilesFileSchema` (Zod) both when it is read and before it is written. An invalid file is reported, never overwritten.
 - It holds API tokens: the directory is created with mode `0700` and the file with `0600`, and the file is written atomically (temp file + rename). Never log or print tokens.
@@ -83,11 +98,12 @@ Configuration comes from environment variables, optionally loaded from a `.env` 
 - `.env` is git-ignored and must never be committed.
 - `.env.sample` is the committed template. When adding a new variable, add it to `.env.sample` with a placeholder value and a comment.
 
-| Variable          | Purpose                                                                          |
-| ----------------- | -------------------------------------------------------------------------------- |
-| `OPENAI_API_KEY`  | OpenAI API key. Without it, `sync` doesn't use AI to find related tickets.       |
-| `OPENAI_MODEL`    | Model that finds related tickets (default `gpt-6-luna`, `DEFAULT_OPENAI_MODEL`). |
-| `OPENAI_BASE_URL` | Optional OpenAI-compatible endpoint (default `https://api.openai.com/v1`).       |
+| Variable                 | Purpose                                                                                                                                                          |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENAI_API_KEY`         | OpenAI API key. Without it, `sync` doesn't use AI to find related tickets.                                                                                       |
+| `OPENAI_MODEL`           | Model that finds related tickets (default `gpt-6-luna`, `DEFAULT_OPENAI_MODEL`).                                                                                 |
+| `OPENAI_EMBEDDING_MODEL` | Model for the graph's embeddings (default `text-embedding-3-small`, `DEFAULT_EMBEDDING_MODEL`); must support 1536 dimensions. Run a full sync after changing it. |
+| `OPENAI_BASE_URL`        | Optional OpenAI-compatible endpoint (default `https://api.openai.com/v1`).                                                                                       |
 
 ## Toolchain
 

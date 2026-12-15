@@ -201,19 +201,19 @@ describe("embeddingText", () => {
   });
 });
 
+const vector = (value: number) => Array.from({ length: EMBEDDING_DIMENSIONS }, () => value);
+
+function mockEmbeddingModel(embeddings: number[][]) {
+  return new MockEmbeddingModelV4({
+    modelId: "embed-test",
+    maxEmbeddingsPerCall: 100,
+    doEmbed: async () => ({ embeddings, warnings: [] }),
+  });
+}
+
 describe("createTicketEmbedder", () => {
-  const vector = (value: number) => Array.from({ length: EMBEDDING_DIMENSIONS }, () => value);
-
-  function mockModel(embeddings: number[][]) {
-    return new MockEmbeddingModelV4({
-      modelId: "embed-test",
-      maxEmbeddingsPerCall: 100,
-      doEmbed: async () => ({ embeddings, warnings: [] }),
-    });
-  }
-
   test("embeds tickets in order and skips tickets without text", async () => {
-    const model = mockModel([vector(0.1), vector(0.2)]);
+    const model = mockEmbeddingModel([vector(0.1), vector(0.2)]);
     const embedder = createTicketEmbedder(model, "embed-test");
     const result = await embedder.embed([
       { ...ticket, summary: "One", description: "" },
@@ -228,14 +228,14 @@ describe("createTicketEmbedder", () => {
   });
 
   test("does not call the model when no ticket has text", async () => {
-    const model = mockModel([]);
+    const model = mockEmbeddingModel([]);
     const embedder = createTicketEmbedder(model, "embed-test");
     assert.deepEqual(await embedder.embed([{ ...ticket, summary: "", description: "" }]), [null]);
     assert.equal(model.doEmbedCalls.length, 0);
   });
 
   test("rejects vectors of the wrong size", async () => {
-    const embedder = createTicketEmbedder(mockModel([[0.1, 0.2, 0.3]]), "embed-test");
+    const embedder = createTicketEmbedder(mockEmbeddingModel([[0.1, 0.2, 0.3]]), "embed-test");
     await assert.rejects(embedder.embed([ticket]), (error: Error) => {
       assert.match(error.message, /embed-test/);
       assert.match(error.message, new RegExp(String(EMBEDDING_DIMENSIONS)));

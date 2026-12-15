@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { ExitCode } from "@stricli/core";
-import type { RelatedTicketExtractor } from "../services/ai.ts";
+import {
+  EMBEDDING_DIMENSIONS,
+  type RelatedTicketExtractor,
+  type TicketEmbedder,
+} from "../services/ai.ts";
 import type { JiraClientFactory, RelatedTicket, SearchOptions, Ticket } from "../services/jira.ts";
 import { loadProfiles, saveProfiles } from "../services/profiles.ts";
-import { runCli, tempDir } from "../services/test-support.ts";
+import { fakeTicketGraph, runCli, tempDir } from "../services/test-support.ts";
 import {
   formatComment,
   formatRelatedTicket,
@@ -29,6 +33,8 @@ const personal: Profile = {
   email: "me@example.com",
   token: "t1",
 };
+
+const vector = (value: number) => Array.from({ length: EMBEDDING_DIMENSIONS }, () => value);
 
 describe("sync", () => {
   let cleanup: () => void;
@@ -115,7 +121,15 @@ describe("sync", () => {
     argv: string[],
     jira = fakeJira(async () => issues),
     relatedTicketExtractor?: RelatedTicketExtractor,
-  ) => runCli(["sync", ...argv], { profilesPath, createJiraClient: jira, relatedTicketExtractor });
+    extra: { graph?: ReturnType<typeof fakeTicketGraph>; ticketEmbedder?: TicketEmbedder } = {},
+  ) =>
+    runCli(["sync", ...argv], {
+      profilesPath,
+      createJiraClient: jira,
+      relatedTicketExtractor,
+      openTicketGraph: extra.graph?.open,
+      ticketEmbedder: extra.ticketEmbedder,
+    });
 
   test("uses the default profile and JQL, and fetches all tickets", async () => {
     const result = await sync([]);
@@ -364,6 +378,159 @@ describe("sync", () => {
     assert.equal(result.exitCode, ExitCode.Success);
     assert.match(result.output.join("\n"), /AI extraction failed for PROJ-1: rate limited/);
     assert.ok(result.output.includes("PROJ-2 · Story · To Do · Add search"));
+  });
+
+  const withSyncTime = async () => {
+    await saveProfiles(profilesPath, {
+      profiles: [{ ...personal, lastSyncedAt: "2026-12-10T14:00:00.000Z" }, work],
+    });
+  };
+
+  describe("graph", () => {
+    test("a full sync replaces the graph", async () => {
+      const graph = fakeTicketGraph();
+      const result = await sync([], undefined, undefined, { graph });
+
+      assert.equal(result.exitCode, ExitCode.Success);
+      assert.deepEqual(graph.openedProfiles, ["default"]);
+      assert.equal(graph.saved.length, 1);
+      assert.equal(graph.saved[0]!.replace, true);
+      assert.deepEqual(
+        graph.saved[0]!.tickets.map((t) => t.ticket.key),
+        ["PROJ-1", "PROJ-2"],
+      );
+      assert.ok(graph.closed());
+      assert.match(result.output.join("\n"), /Saved 2 tickets to the graph \(\/graphs\/default\)/);
+    });
+
+    test("an incremental sync only upserts", async () => {
+      await withSyncTime();
+      const graph = fakeTicketGraph({ ticketCount: 5 });
+      await sync(
+        [],
+        fakeJira(async () => [{ ...issues[1]!, updated: "2026-12-11T00:00:00.000Z" }]),
+        undefined,
+        { graph },
+      );
+
+      assert.match(calls[0]!.options.jql, /^updated >= -\d+m/);
+      assert.equal(graph.saved[0]!.replace, false);
+    });
+
+    test("an empty graph forces a full sync", async () => {
+      await withSyncTime();
+      const graph = fakeTicketGraph({ ticketCount: 0 });
+      const result = await sync([], undefined, undefined, { graph });
+
+      assert.equal(result.exitCode, ExitCode.Success);
+      assert.equal(calls[0]!.options.jql, DEFAULT_SYNC_JQL);
+      assert.equal(graph.saved[0]!.replace, true);
+      assert.match(result.output.join("\n"), /graph is empty/);
+      const saved = (await loadProfiles(profilesPath)).profiles[0]!;
+      assert.ok(saved.lastSyncedAt! > "2026-12-10T14:00:00.000Z");
+    });
+
+    test("--jql and --limit only upsert", async () => {
+      for (const argv of [
+        ["--jql", "project = X"],
+        ["--limit", "5"],
+      ]) {
+        const graph = fakeTicketGraph({ ticketCount: 0 });
+        calls = [];
+        await sync(argv, undefined, undefined, { graph });
+        assert.equal(graph.saved[0]!.replace, false, argv.join(" "));
+      }
+      assert.equal(calls[0]!.options.jql, DEFAULT_SYNC_JQL);
+    });
+
+    test("--jql runs as given even when the graph is empty", async () => {
+      await withSyncTime();
+      await sync(["--jql", "project = X"], undefined, undefined, {
+        graph: fakeTicketGraph({ ticketCount: 0 }),
+      });
+      assert.equal(calls[0]!.options.jql, "project = X");
+    });
+
+    test("stores embeddings and AI-found related tickets", async () => {
+      const graph = fakeTicketGraph();
+      const found: RelatedTicket = {
+        key: "PROJ-9",
+        type: "Relates",
+        direction: "outbound",
+        relation: "relates to",
+        source: "ai",
+      };
+      const extractor: RelatedTicketExtractor = {
+        model: "test-model",
+        extract: async (ticket) => (ticket.key === "PROJ-1" ? [found] : []),
+      };
+      const embedded: string[][] = [];
+      const ticketEmbedder: TicketEmbedder = {
+        model: "embed-test",
+        embed: async (tickets) => {
+          embedded.push(tickets.map((t) => t.key));
+          return [vector(0.5), null];
+        },
+      };
+
+      const result = await sync([], undefined, extractor, { graph, ticketEmbedder });
+
+      assert.equal(result.exitCode, ExitCode.Success);
+      assert.deepEqual(embedded, [["PROJ-1", "PROJ-2"]]);
+      const [first, second] = graph.saved[0]!.tickets;
+      assert.deepEqual(first!.embedding, vector(0.5));
+      assert.equal(second!.embedding, null);
+      assert.ok(first!.ticket.related.some((r) => r.key === "PROJ-9"));
+      assert.match(result.output.join("\n"), /Creating embeddings with embed-test/);
+    });
+
+    test("saves tickets without embeddings when OPENAI_API_KEY is not set", async () => {
+      const graph = fakeTicketGraph();
+      const result = await sync([], undefined, undefined, { graph });
+
+      assert.equal(result.exitCode, ExitCode.Success);
+      assert.ok(graph.saved[0]!.tickets.every((t) => t.embedding === null));
+      assert.match(result.output.join("\n"), /saved without embeddings/);
+    });
+
+    test("an embedding error fails the sync and saves nothing", async () => {
+      const graph = fakeTicketGraph();
+      const ticketEmbedder: TicketEmbedder = {
+        model: "embed-test",
+        embed: async () => {
+          throw new Error("quota exceeded");
+        },
+      };
+      const result = await sync([], undefined, undefined, { graph, ticketEmbedder });
+
+      assert.equal(result.exitCode, 1);
+      assert.match(result.output.join("\n"), /quota exceeded/);
+      assert.equal(graph.saved.length, 0);
+      assert.ok(graph.closed());
+      assert.deepEqual((await loadProfiles(profilesPath)).profiles, [personal, work]);
+    });
+
+    test("a graph open error fails before calling Jira", async () => {
+      await withSyncTime();
+      const before = (await loadProfiles(profilesPath)).profiles;
+      const graph = fakeTicketGraph({ openError: new Error("store is locked") });
+      const result = await sync([], undefined, undefined, { graph });
+
+      assert.equal(result.exitCode, 1);
+      assert.equal(calls.length, 0);
+      assert.match(result.output.join("\n"), /graph for profile "default".*store is locked/s);
+      assert.deepEqual((await loadProfiles(profilesPath)).profiles, before);
+    });
+
+    test("a graph save error fails and keeps the last sync time", async () => {
+      const graph = fakeTicketGraph({ saveError: new Error("disk full") });
+      const result = await sync([], undefined, undefined, { graph });
+
+      assert.equal(result.exitCode, 1);
+      assert.match(result.output.join("\n"), /disk full/);
+      assert.ok(graph.closed());
+      assert.deepEqual((await loadProfiles(profilesPath)).profiles, [personal, work]);
+    });
   });
 
   test("rejects invalid flag values", async () => {

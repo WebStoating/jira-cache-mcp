@@ -1,6 +1,12 @@
 import * as clack from "@clack/prompts";
 import type { CommandContext, StricliProcess } from "@stricli/core";
-import { type RelatedTicketExtractor, relatedTicketExtractorFromEnv } from "./services/ai.ts";
+import {
+  type RelatedTicketExtractor,
+  relatedTicketExtractorFromEnv,
+  type TicketEmbedder,
+  ticketEmbedderFromEnv,
+} from "./services/ai.ts";
+import { graphPath, openTicketGraph, type TicketGraphOpener } from "./services/graph.ts";
 import { createJiraClient, type JiraClientFactory } from "./services/jira.ts";
 import { defaultProfilesPath } from "./services/profiles.ts";
 
@@ -26,14 +32,21 @@ export interface AppContext extends CommandContext {
   readonly createJiraClient: JiraClientFactory;
   /** Finds related tickets in descriptions and comments; `undefined` when AI is not configured. */
   readonly relatedTicketExtractor: RelatedTicketExtractor | undefined;
+  /** Opens a profile's ticket graph, by profile name. */
+  readonly openTicketGraph: TicketGraphOpener;
+  /** Creates embeddings for the graph's vector search; `undefined` when AI is not configured. */
+  readonly ticketEmbedder: TicketEmbedder | undefined;
 }
 
 export function buildContext(process: NodeJS.Process): AppContext {
+  const profilesPath = defaultProfilesPath();
   return {
     process,
     prompts: clack,
-    profilesPath: defaultProfilesPath(),
+    profilesPath,
     createJiraClient,
     relatedTicketExtractor: relatedTicketExtractorFromEnv(process.env),
+    openTicketGraph: (profileName) => openTicketGraph(graphPath(profilesPath, profileName)),
+    ticketEmbedder: ticketEmbedderFromEnv(process.env),
   };
 }
