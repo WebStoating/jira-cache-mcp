@@ -284,6 +284,25 @@ describe("createTicketEmbedder", () => {
   });
 });
 
+describe("embedText", () => {
+  test("embeds one text with the graph's dimensions", async () => {
+    const model = mockEmbeddingModel([vector(0.3)]);
+    const embedding = await createTicketEmbedder(model, "embed-test").embedText("login bug");
+    assert.deepEqual(embedding, vector(0.3));
+    assert.deepEqual(model.doEmbedCalls[0]!.values, ["login bug"]);
+    assert.equal(model.doEmbedCalls[0]!.dimensions, EMBEDDING_DIMENSIONS);
+  });
+
+  test("cuts long text and rejects vectors of the wrong size", async () => {
+    const model = mockEmbeddingModel([[0.1, 0.2]]);
+    await assert.rejects(
+      createTicketEmbedder(model, "embed-test").embedText("x".repeat(20_000)),
+      /embed-test.*1536/s,
+    );
+    assert.equal(model.doEmbedCalls[0]!.values[0]!.length, MAX_EMBEDDING_INPUT_LENGTH);
+  });
+});
+
 describe("ticketEmbedderFromEnv", () => {
   const realFetch = globalThis.fetch;
   let requests: Request[];

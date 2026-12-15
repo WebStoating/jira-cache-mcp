@@ -493,6 +493,7 @@ describe("sync", () => {
       const embedded: string[][] = [];
       const ticketEmbedder: TicketEmbedder = {
         model: "embed-test",
+        embedText: async () => vector(0.5),
         embed: async (tickets) => {
           embedded.push(tickets.map((t) => t.key));
           return [vector(0.5), null];
@@ -523,6 +524,7 @@ describe("sync", () => {
       const graph = fakeTicketGraph();
       const ticketEmbedder: TicketEmbedder = {
         model: "embed-test",
+        embedText: async () => vector(0.5),
         embed: async () => {
           throw new Error("quota exceeded");
         },

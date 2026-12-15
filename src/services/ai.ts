@@ -1,5 +1,12 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { type EmbeddingModel, embedMany, generateText, type LanguageModel, Output } from "ai";
+import {
+  embed,
+  type EmbeddingModel,
+  embedMany,
+  generateText,
+  type LanguageModel,
+  Output,
+} from "ai";
 import { z } from "zod";
 import type { RelatedTicket, Ticket } from "./jira.ts";
 import { parseIssueKey } from "./validation.ts";
@@ -147,6 +154,8 @@ export interface TicketEmbedder {
   readonly model: string;
   /** One vector per ticket, in order; `null` for a ticket with no summary or description. */
   embed(tickets: readonly Ticket[]): Promise<(number[] | null)[]>;
+  /** One vector for a search text, cut to `MAX_EMBEDDING_INPUT_LENGTH` characters. */
+  embedText(text: string): Promise<number[]>;
 }
 
 /** The text embedded for a ticket: the summary, a blank line, then the description. */
@@ -157,6 +166,13 @@ export function embeddingText(ticket: Ticket): string {
 
 /** Creates an embedder that asks `model` (an AI SDK embedding model) for `EMBEDDING_DIMENSIONS`-sized vectors. */
 export function createTicketEmbedder(model: EmbeddingModel, modelId: string): TicketEmbedder {
+  const checkSize = (embedding: readonly number[]) => {
+    if (embedding.length !== EMBEDDING_DIMENSIONS) {
+      throw new Error(
+        `Embedding model ${modelId} returned vectors of size ${embedding.length}, but the graph needs ${EMBEDDING_DIMENSIONS}. Use a model that supports ${EMBEDDING_DIMENSIONS} dimensions.`,
+      );
+    }
+  };
   return {
     model: modelId,
     async embed(tickets) {
@@ -176,15 +192,18 @@ export function createTicketEmbedder(model: EmbeddingModel, modelId: string): Ti
         });
         embeddings.push(...result.embeddings);
       }
-      for (const embedding of embeddings) {
-        if (embedding.length !== EMBEDDING_DIMENSIONS) {
-          throw new Error(
-            `Embedding model ${modelId} returned vectors of size ${embedding.length}, but the graph needs ${EMBEDDING_DIMENSIONS}. Use a model that supports ${EMBEDDING_DIMENSIONS} dimensions.`,
-          );
-        }
-      }
+      embeddings.forEach(checkSize);
       let next = 0;
       return texts.map((text) => (text ? embeddings[next++]! : null));
+    },
+    async embedText(text) {
+      const { embedding } = await embed({
+        model,
+        value: text.slice(0, MAX_EMBEDDING_INPUT_LENGTH),
+        dimensions: EMBEDDING_DIMENSIONS,
+      });
+      checkSize(embedding);
+      return embedding;
     },
   };
 }
