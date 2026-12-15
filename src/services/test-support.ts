@@ -84,6 +84,10 @@ export function tempDir(): { dir: string; cleanup: () => void } {
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+const notFaked = async (): Promise<never> => {
+  throw new Error("fakeTicketGraph does not support queries; use a real graph in a temp directory");
+};
+
 /**
  * A fake ticket graph that records what is saved. `hasFullSync` (default
  * `true`, a graph that was fully synced before) is what the graph reports;
@@ -109,6 +113,10 @@ export function fakeTicketGraph(
         if (options.saveError) throw options.saveError;
         saved.push({ tickets: [...tickets], replace });
       },
+      findKeys: notFaked,
+      keywordSearch: notFaked,
+      vectorSearch: notFaked,
+      getTickets: notFaked,
       close: () => {
         isClosed = true;
       },

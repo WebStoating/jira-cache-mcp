@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { CypherDateTime, Database } from "@relate/relate";
 import { EMBEDDING_DIMENSIONS } from "./ai.ts";
 import {
+  GraphNotFoundError,
   type GraphTicket,
   graphPath,
   openTicketGraph,
@@ -259,5 +260,155 @@ describe("openTicketGraph", () => {
       ),
       [{ key: "B-1" }],
     );
+  });
+});
+
+describe("graph queries", () => {
+  let cleanup: () => void;
+  let path: string;
+  let graph: TicketGraph;
+
+  const tickets: GraphTicket[] = [
+    {
+      ticket: ticket("A-1", {
+        type: "Bug",
+        status: "In Progress",
+        summary: "Login fails",
+        description: "Users on Safari see a blank page",
+        labels: ["web", "auth"],
+        assignee: "O'Brien",
+        created: "2026-12-01T09:00:00.000Z",
+        updated: "2026-12-10T10:00:00.000Z",
+        related: [
+          link("B-1", "outbound", "blocks"),
+          {
+            key: "OTHER-9",
+            type: "Relates",
+            direction: "outbound",
+            relation: "relates to",
+            source: "ai",
+          },
+        ],
+      }),
+      embedding: vector(3),
+    },
+    {
+      ticket: ticket("B-1", {
+        type: "Story",
+        status: "Done",
+        summary: "Add search",
+        description: "Search box on Safari too",
+        assignee: "Alice",
+        created: "2026-12-06T09:00:00.000Z",
+        updated: "2026-12-12T10:00:00.000Z",
+        related: [link("A-1", "inbound", "is blocked by")],
+      }),
+      embedding: vector(5),
+    },
+    {
+      ticket: ticket("C-1", { type: "Task", status: "Open", summary: "Tidy up" }),
+      embedding: vector(4),
+    },
+  ];
+
+  beforeEach(async () => {
+    let dir: string;
+    ({ dir, cleanup } = tempDir());
+    path = join(dir, "work");
+    const writer = openTicketGraph(path);
+    await writer.saveTickets(tickets, { replace: true });
+    writer.close();
+    graph = openTicketGraph(path, { readOnly: true });
+  });
+  afterEach(() => {
+    graph.close();
+    cleanup();
+  });
+
+  test("findKeys returns synced tickets, newest updated first and undated last", async () => {
+    assert.deepEqual(await graph.findKeys({}), ["B-1", "A-1", "C-1"]);
+  });
+
+  test("each filter narrows the results, case-insensitively", async () => {
+    const cases: [Parameters<TicketGraph["findKeys"]>[0], string[]][] = [
+      [{ ids: ["A-1"] }, ["A-1"]],
+      [{ types: ["bug", "story"] }, ["B-1", "A-1"]],
+      [{ statuses: ["in progress"] }, ["A-1"]],
+      [{ assignees: ["o'brien"] }, ["A-1"]],
+      [{ labels: ["WEB"] }, ["A-1"]],
+      [{ createdAfter: "2026-12-05T00:00:00.000Z" }, ["B-1"]],
+      [{ createdBefore: "2026-12-05T00:00:00.000Z" }, ["A-1"]],
+      [{ updatedAfter: "2026-12-11T00:00:00.000Z" }, ["B-1"]],
+      [{ updatedBefore: "2026-12-11T00:00:00.000Z" }, ["A-1"]],
+      [{ relatedTo: ["B-1"] }, ["A-1"]],
+      [{ relatedTo: ["OTHER-9"] }, ["A-1"]],
+      [{ types: ["bug"], statuses: ["done"] }, []],
+    ];
+    for (const [filters, expected] of cases) {
+      assert.deepEqual(await graph.findKeys(filters), expected, JSON.stringify(filters));
+    }
+  });
+
+  test("keywordSearch finds text in summary and description and applies filters", async () => {
+    assert.deepEqual((await graph.keywordSearch("safari", {})).toSorted(), ["A-1", "B-1"]);
+    assert.deepEqual(await graph.keywordSearch("safari", { statuses: ["done"] }), ["B-1"]);
+    assert.deepEqual(await graph.keywordSearch("tidy", {}), ["C-1"]);
+  });
+
+  test("vectorSearch filters before taking the closest tickets", async () => {
+    assert.deepEqual(await graph.vectorSearch(vector(5), {}, 1), ["B-1"]);
+    assert.deepEqual(await graph.vectorSearch(vector(5), { statuses: ["in progress"] }, 1), [
+      "A-1",
+    ]);
+  });
+
+  test("getTickets loads tickets in order with related tickets resolved", async () => {
+    const [b, a, ...rest] = await graph.getTickets(["B-1", "A-1", "NOPE", "OTHER-9"]);
+    assert.equal(rest.length, 0);
+    assert.equal(a!.key, "A-1");
+    assert.equal(a!.created, "2026-12-01T09:00:00.000Z");
+    assert.equal(a!.updated, "2026-12-10T10:00:00.000Z");
+    assert.deepEqual(a!.labels, ["web", "auth"]);
+    assert.equal(a!.assignee, "O'Brien");
+    assert.equal(a!.description, "Users on Safari see a blank page");
+    assert.deepEqual(
+      a!.related.toSorted((x, y) => x.key.localeCompare(y.key)),
+      [
+        {
+          key: "B-1",
+          type: "Blocks",
+          direction: "outbound",
+          relation: "blocks",
+          status: "Done",
+          summary: "Add search",
+        },
+        {
+          key: "OTHER-9",
+          type: "Relates",
+          direction: "outbound",
+          relation: "relates to",
+          status: null,
+          summary: null,
+        },
+      ],
+    );
+    assert.deepEqual(b!.related, [
+      {
+        key: "A-1",
+        type: "Blocks",
+        direction: "inbound",
+        relation: "",
+        status: "In Progress",
+        summary: "Login fails",
+      },
+    ]);
+    const [c] = await graph.getTickets(["C-1"]);
+    assert.equal(c!.created, "");
+  });
+
+  test("a read-only open of a missing graph fails without creating it", () => {
+    const missing = join(path, "..", "never-synced");
+    assert.throws(() => openTicketGraph(missing, { readOnly: true }), GraphNotFoundError);
+    assert.equal(existsSync(missing), false);
   });
 });

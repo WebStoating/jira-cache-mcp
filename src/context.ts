@@ -46,7 +46,8 @@ export function buildContext(process: NodeJS.Process): AppContext {
     profilesPath,
     createJiraClient,
     relatedTicketExtractor: relatedTicketExtractorFromEnv(process.env),
-    openTicketGraph: (profileName) => openTicketGraph(graphPath(profilesPath, profileName)),
+    openTicketGraph: (profileName, options) =>
+      openTicketGraph(graphPath(profilesPath, profileName), options),
     ticketEmbedder: ticketEmbedderFromEnv(process.env),
   };
 }
