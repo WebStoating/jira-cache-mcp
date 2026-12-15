@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   EmailSchema,
+  parseDateTime,
+  parseFilterValue,
   parseIssueKey,
   parseJql,
   parseLimit,
@@ -108,5 +110,29 @@ describe("sync flag parsers", () => {
   test("parseProfileName validates profile names", () => {
     assert.equal(parseProfileName("work"), "work");
     assert.throws(() => parseProfileName("bad name"));
+  });
+});
+
+describe("parseDateTime", () => {
+  test("reads YYYY-MM-DD as the start of that day in local time", () => {
+    assert.equal(parseDateTime("2026-12-05"), new Date(2026, 11, 5).toISOString());
+  });
+
+  test("reads ISO 8601 date-times as UTC", () => {
+    assert.equal(parseDateTime("2026-12-05T10:00:00Z"), "2026-12-05T10:00:00.000Z");
+    assert.equal(parseDateTime(" 2026-12-05T10:00:00+01:00 "), "2026-12-05T09:00:00.000Z");
+  });
+
+  test("rejects anything else", () => {
+    for (const input of ["", "12/05/2026x", "2026-13-40", "2026-02-30", "yesterday"]) {
+      assert.throws(() => parseDateTime(input), /YYYY-MM-DD or an ISO 8601 date-time/, input);
+    }
+  });
+});
+
+describe("parseFilterValue", () => {
+  test("trims the value and rejects empty ones", () => {
+    assert.equal(parseFilterValue("  In Progress "), "In Progress");
+    assert.throws(() => parseFilterValue("  "), /must not be empty/);
   });
 });

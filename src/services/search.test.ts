@@ -28,6 +28,8 @@ function vector(seed: number): number[] {
   return Array.from({ length: EMBEDDING_DIMENSIONS }, (_, i) => ((i * seed) % 7) / 8 + 0.125);
 }
 
+const keys = (result: { tickets: { key: string }[] }) => result.tickets.map((t) => t.key);
+
 describe("escapeFullText", () => {
   test("escapes every full-text operator and lowercases boolean words", () => {
     assert.equal(
@@ -106,8 +108,6 @@ describe("searchTickets", () => {
     graph.close();
     cleanup();
   });
-
-  const keys = (result: { tickets: { key: string }[] }) => result.tickets.map((t) => t.key);
 
   test("without text, returns every match newest first, cut to the limit", async () => {
     const all = await searchTickets(graph, embedder, { filters: {} });

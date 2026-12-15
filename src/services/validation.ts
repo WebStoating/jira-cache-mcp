@@ -148,3 +148,39 @@ export function parseLimit(input: string): number {
   }
   return value;
 }
+
+const invalidDate = () => new Error("Date must be YYYY-MM-DD or an ISO 8601 date-time");
+
+/**
+ * Stricli `parse` function for date options: `YYYY-MM-DD` means the start of
+ * that day in the local time zone; anything else must be an ISO 8601
+ * date-time. Returns ISO 8601 UTC.
+ */
+export function parseDateTime(input: string): string {
+  const text = input.trim();
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (day) {
+    const [year, month, date] = day.slice(1).map(Number) as [number, number, number];
+    const value = new Date(year, month - 1, date);
+    // Reject days that roll over, such as 2026-02-30.
+    if (
+      value.getFullYear() !== year ||
+      value.getMonth() !== month - 1 ||
+      value.getDate() !== date
+    ) {
+      throw invalidDate();
+    }
+    return value.toISOString();
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) throw invalidDate();
+  const time = Date.parse(text);
+  if (Number.isNaN(time)) throw invalidDate();
+  return new Date(time).toISOString();
+}
+
+/** Stricli `parse` function for `query` filter values such as `--status`: trimmed, not empty. */
+export function parseFilterValue(input: string): string {
+  const value = input.trim();
+  if (!value) throw new Error("Value must not be empty");
+  return value;
+}

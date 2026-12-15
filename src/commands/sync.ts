@@ -2,6 +2,12 @@ import { buildCommand } from "@stricli/core";
 import type { AppContext } from "../context.ts";
 import type { TicketGraph } from "../services/graph.ts";
 import {
+  formatRelatedTicket,
+  formatTicketDetails,
+  formatTicketHeader,
+  formatTimestamp,
+} from "../services/format.ts";
+import {
   describeJiraError,
   jqlUpdatedSince,
   type RelatedTicket,
@@ -33,21 +39,6 @@ interface SyncFlags {
 /** How many tickets `sync` sends to the AI model at the same time. */
 export const AI_CONCURRENCY = 4;
 
-/** Header line: Ticket ID · Issue Type · Status · Summary. */
-export function formatTicketHeader(ticket: Ticket): string {
-  return [ticket.key, ticket.type || "-", ticket.status || "-", ticket.summary].join(" · ");
-}
-
-/**
- * One related ticket: ID · link type · direction (relation from this
- * ticket's side), marked "found by AI" when AI found it in the text.
- */
-export function formatRelatedTicket(related: RelatedTicket): string {
-  const relation = related.relation ? ` (${related.relation})` : "";
-  const source = related.source === "ai" ? " · found by AI" : "";
-  return `- ${related.key} · ${related.type || "-"} · ${related.direction}${relation}${source}`;
-}
-
 /** Runs `task` on every item, at most `concurrency` at a time; results keep the items' order. */
 async function mapConcurrent<T, R>(
   items: readonly T[],
@@ -64,43 +55,6 @@ async function mapConcurrent<T, R>(
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
   return results;
-}
-
-/**
- * Formats an ISO timestamp as `YYYY-MM-DD HH:mm <zone>` in the given time
- * zone (default: the user's local one), for example `2026-12-10 15:23 GMT+1`.
- */
-export function formatTimestamp(iso: string, timeZone?: string): string {
-  if (!iso) return "(unknown)";
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      timeZoneName: "short",
-    })
-      .formatToParts(new Date(iso))
-      .map((part) => [part.type, part.value]),
-  );
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${parts.timeZoneName}`;
-}
-
-/** Details below the header: assignee, created and last modified dates, and related tickets. */
-export function formatTicketDetails(ticket: Ticket, timeZone?: string): string {
-  return [
-    [
-      `Assignee: ${ticket.assignee || "(unassigned)"}`,
-      `Created: ${formatTimestamp(ticket.created, timeZone)}`,
-      `Last modified: ${formatTimestamp(ticket.updated, timeZone)}`,
-    ].join("\n"),
-    ticket.related.length > 0
-      ? `Related tickets:\n${ticket.related.map(formatRelatedTicket).join("\n")}`
-      : "Related tickets: (none)",
-  ].join("\n\n");
 }
 
 /**

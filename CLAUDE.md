@@ -21,7 +21,9 @@ Import direction: `commands/` → `services/` → `common/`. Tests sit next to t
 - `src/services/validation.ts`: all input validation. `parseIssueKey` (validates and uppercases Jira ticket IDs like `PROJ-123`; throws, so it works as a Stricli `parse` function) and the Zod schemas for profiles and the profiles file. `promptValidator()` turns a schema into a clack `validate` function.
 - `src/services/jira.ts`: the only module that imports [jira.js](https://github.com/MrRefactoring/jira.js) (v6, Jira Cloud REST API v3). Wraps it behind the small `JiraClient` interface (`searchIssues`, returning `Ticket`s), plus `toTicket` and `describeJiraError` (turns jira.js errors into actionable messages). Searches request only `TICKET_FIELDS`; add a field there and in `Ticket`/`toTicket` to use it. Related tickets come from the `issuelinks` field (`toRelatedTicket`): `outwardIssue` means the link is `outbound` from this ticket (wording from `type.outward`), `inwardIssue` means `inbound` (wording from `type.inward`). Comments come from the `comment` field (`toTicketComment`); the search embeds only some when a ticket has many, so `searchIssues` fetches all of them with `issueComments.getComments` when `commentTotal` is larger than what was embedded.
 - `src/services/ai.ts`: the only module that imports the [Vercel AI SDK](https://ai-sdk.dev) (`ai`, `@ai-sdk/openai`). `RelatedTicketExtractor` finds tickets mentioned in a ticket's description and comments (`generateText` with `Output.object` and a Zod schema) and returns them as `RelatedTicket`s with `source: "ai"`, leaving out the ticket itself, known links, repeats and invalid IDs. `relatedTicketExtractorFromEnv()` builds it from the environment, or returns `undefined` when `OPENAI_API_KEY` is not set. `TicketEmbedder` creates `EMBEDDING_DIMENSIONS` (1536) sized vectors of each ticket's summary and description (`embeddingText`) with `embedMany`, `EMBEDDING_BATCH_SIZE` texts per request, one request at a time; `ticketEmbedderFromEnv()` builds it the same way.
-- `src/services/graph.ts`: the only module that imports [Relate](https://relatedb.ai/) (`@relate/relate`, an embedded openCypher graph database). `openTicketGraph(path)` opens a profile's graph, creates its schema and returns a `TicketGraph` (`hasFullSync`, `saveTickets`, `close`). `graphPath()` gives the profile's directory, `relationshipType()` turns a Jira link type into a relationship type.
+- `src/services/graph.ts`: the only module that imports [Relate](https://relatedb.ai/) (`@relate/relate`, an embedded openCypher graph database). `openTicketGraph(path)` opens a profile's graph, creates its schema and returns a `TicketGraph` (`hasFullSync`, `saveTickets`, the read queries `findKeys`, `keywordSearch`, `vectorSearch`, `getTickets`, and `close`); `{ readOnly: true }` opens without writing and throws `GraphNotFoundError` when the graph does not exist. `graphPath()` gives the profile's directory, `relationshipType()` turns a Jira link type into a relationship type.
+- `src/services/search.ts`: `searchTickets(graph, embedder, query)`, the hybrid search used by `query` (and later the MCP server): filters only, or keyword + vector search merged with reciprocal rank fusion (`fuseRankings`, `RRF_K`). `escapeFullText` makes user text safe for the full-text query syntax.
+- `src/services/format.ts`: how tickets are printed (`formatTicketHeader`, `formatTicketDetails`, `formatRelatedTicket`, `formatTimestamp`), shared by `sync` and `query`. They take `DisplayTicket`, which both a Jira `Ticket` and a graph `StoredTicket` satisfy.
 - `src/common/adf.ts`: `adfToText()` converts Atlassian Document Format (rich-text fields such as `description` in REST API v3) to plain text.
 - `src/services/profiles.ts`: reads and writes the profiles file (`loadProfiles`, `saveProfiles`, `upsertProfile`).
 - `src/common/env.ts`: `loadEnv()` loads `.env` from the current directory at startup.
@@ -29,7 +31,7 @@ Import direction: `commands/` → `services/` → `common/`. Tests sit next to t
 
 ## CLI rules
 
-- Use Stricli for all argument parsing, help and errors. Do not write a custom argument parser or dispatcher.
+- Use Stricli for all argument parsing, help and errors. Multi-word flags are camelCase in code and kebab-case on the command line (`createdAfter` → `--created-after`; `scanner`/`documentation` `caseStyle` in `src/app.ts`). Do not write a custom argument parser or dispatcher.
 - Add a command by creating `src/commands/<name>.ts` with `buildCommand` and registering it in the route map in `src/app.ts`.
 - Define positional arguments and flags in the command's `parameters` and validate them with `parse` functions, not inside `func`.
 - In command functions, write output through `this.process.stdout` / `this.process.stderr` (the Stricli context). Don't call `console` or `process.exit`; return or throw an `Error` instead. This keeps commands testable.
@@ -72,6 +74,17 @@ Import direction: `commands/` → `services/` → `common/`. Tests sit next to t
 - Without `OPENAI_API_KEY` tickets are saved with `embedding: null` and a warning. An embedding error fails the sync before anything is saved.
 - Command tests use `fakeTicketGraph()` (also `runCli`'s default; it reports a completed full sync unless told otherwise). `src/services/graph.test.ts` tests the real database in a temp directory and reads it back with a read-only `Database.open`. Tests never open `~/.jira-cache-mcp`.
 - koffi (Relate's native bridge) ships prebuilt binaries; its install script is denied in `pnpm-workspace.yaml` (`build: false`).
+
+## Query
+
+`query [text] [--id …] [--type …] [--status …] [--assignee …] [--label …] [--created-after …] [--created-before …] [--updated-after …] [--updated-before …] [--related-to …] [--limit N] [--profile …]` searches the profile's graph and prints results like `sync`.
+
+- It opens the graph read-only (`sync` can still write meanwhile). A profile without a graph fails with a message to run `sync` first; nothing is created.
+- Filters (`TicketFilters` in `graph.ts`): repeating an option is OR, different options are AND. `--type`, `--status`, `--assignee`, `--label` match exactly, ignoring case. Dates (`parseDateTime`): `YYYY-MM-DD` is local midnight, otherwise ISO 8601; "after" is `>=`, "before" is `<`. Placeholders are never results (`t.type IS NOT NULL`).
+- Every query is fixed Cypher text with parameters (`$x IS NULL OR …`); never build statement text from user input.
+- Without text: every match, newest `updated` first, undated last. With text: every keyword match plus the `VECTOR_CANDIDATES` (50) closest by meaning, both filtered, merged by RRF. Without `OPENAI_API_KEY`: keywords only, with a warning. No `--limit` means everything found.
+- Related tickets come from the graph in both directions: outgoing are `outbound` with their stored wording, incoming are `inbound` without it; "found by AI" is not stored. Each shows the related ticket's status and summary when it was synced. Link names come from `r.linkType` (the Jira name), falling back to the relationship type for links saved before it was stored.
+- Tests: `src/commands/query.test.ts` and `src/services/search.test.ts` use a real graph in a temp directory (`fakeTicketGraph` does not support queries). Tests that spawn the CLI (`src/index.test.ts`) may only use `--help` or argument errors, so they never read the real `~/.jira-cache-mcp`.
 
 ## Configuration file
 
